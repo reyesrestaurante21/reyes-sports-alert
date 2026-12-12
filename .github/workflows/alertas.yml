@@ -1,3 +1,4 @@
+
 name: Reyes Sports Intelligence
 
 on:
@@ -5,6 +6,7 @@ on:
   push:
     branches:
       - main
+
 jobs:
   ejecutar-bot:
     runs-on: ubuntu-latest
@@ -26,3 +28,4 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          LIVE_TENNIS_API_KEY: ${{ secrets.LIVE_TENNIS_API_KEY }}
