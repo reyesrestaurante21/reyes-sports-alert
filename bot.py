@@ -1,33 +1,28 @@
-from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes
 import os
+import requests
 
 TOKEN = os.getenv("TELEGRAM_TOKEN")
+CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🏆 Bienvenido a Reyes Sports Intelligence.\n\n"
-        "Tu sistema de seguimiento deportivo está activo.\n"
-        "Usa /ayuda para ver los comandos."
-    )
+def enviar_mensaje(mensaje):
+    if not TOKEN or not CHAT_ID:
+        raise RuntimeError("Faltan las credenciales de Telegram")
 
-async def ayuda(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "📊 COMANDOS DISPONIBLES\n\n"
-        "/start - Iniciar bot\n"
-        "/ayuda - Ver comandos\n"
-        "/balance - Consultar balance\n"
-        "/historial - Ver historial"
+    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+
+    respuesta = requests.post(
+        url,
+        json={"chat_id": CHAT_ID, "text": mensaje},
+        timeout=20
     )
+    respuesta.raise_for_status()
 
 def main():
-    if not TOKEN:
-        raise RuntimeError("Falta configurar TELEGRAM_TOKEN")
-
-    app = Application.builder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("ayuda", ayuda))
-    app.run_polling()
+    enviar_mensaje(
+        "🏆 REYES SPORTS INTELLIGENCE\n\n"
+        "¡Conexión de prueba exitosa!\n"
+        "El sistema está preparado para sus próximas pruebas."
+    )
 
 if __name__ == "__main__":
     main()
