@@ -9,7 +9,6 @@ LIVE_API_KEY = os.getenv("LIVE_TENNIS_API_KEY")
 BASE_URL = "https://api.livetennisapi.com/api/public/v1"
 TELEGRAM_URL = f"https://api.telegram.org/bot{TOKEN}"
 
-# Chat de Telegram guardado en GitHub Secrets.
 CHAT_IDS = [
     chat.strip()
     for chat in os.getenv("TELEGRAM_CHAT_ID", "").split(",")
@@ -23,20 +22,63 @@ ALERTAS_ENVIADAS = set()
 DIFERENCIA_MINIMA = 100
 DIFERENCIA_MAXIMA = 500
 CACHE_RANKING_SEGUNDOS = 21600
+TIMEOUT_API = 25
 
 
-# CONEXION API
+# CONEXION API CON PROTECCION 429
 
 def api_get(endpoint, params=None):
-    respuesta = requests.get(
-        f"{BASE_URL}/{endpoint}",
-        headers={"X-API-Key": LIVE_API_KEY},
-        params=params or {},
-        timeout=25
-    )
-    respuesta.raise_for_status()
-    return respuesta.json()
+    url = f"{BASE_URL}/{endpoint}"
 
+    for intento in range(3):
+        try:
+            respuesta = requests.get(
+                url,
+                headers={"X-API-Key": LIVE_API_KEY},
+                params=params or {},
+                timeout=TIMEOUT_API
+            )
+
+            if respuesta.status_code == 429:
+                espera = respuesta.headers.get("Retry-After")
+
+                try:
+                    espera = int(espera)
+                except (TypeError, ValueError):
+                    espera = 60 * (intento + 1)
+
+                espera = min(max(espera, 10), 300)
+
+                print(
+                    f"⚠️ API LIMITADA. Esperando {espera}s. "
+                    f"Intento {intento + 1}/3"
+                )
+
+                if intento < 2:
+                    time.sleep(espera)
+                    continue
+
+                raise RuntimeError("Límite 429 alcanzado.")
+
+            respuesta.raise_for_status()
+            return respuesta.json()
+
+        except requests.exceptions.Timeout:
+            if intento < 2:
+                time.sleep(10)
+                continue
+            raise
+
+        except requests.exceptions.ConnectionError:
+            if intento < 2:
+                time.sleep(10)
+                continue
+            raise
+
+    raise RuntimeError("No se pudo consultar la API.")
+
+
+# TELEGRAM
 
 def enviar_mensaje(chat_id, mensaje):
     respuesta = requests.post(
@@ -47,6 +89,7 @@ def enviar_mensaje(chat_id, mensaje):
         },
         timeout=20
     )
+
     respuesta.raise_for_status()
 
 
@@ -65,18 +108,31 @@ def enviar_a_todos(mensaje):
     return enviados
 
 
+# PARTIDOS EN VIVO
+
 def obtener_partidos_en_vivo():
     datos = api_get(
         "matches",
         {"status": "live", "limit": 100}
     )
 
-    return datos.get("data", [])
+    if not isinstance(datos, dict):
+        raise RuntimeError("Respuesta inesperada de la API.")
+
+    partidos = datos.get("data", [])
+
+    if not isinstance(partidos, list):
+        raise RuntimeError("Formato de partidos incorrecto.")
+
+    return partidos
 
 
-# RANKINGS
+# RANKINGS CON CACHE
 
 def obtener_jugador(player_id):
+    if not player_id:
+        return None
+
     ahora = time.time()
 
     if player_id in PLAYER_CACHE:
@@ -87,17 +143,26 @@ def obtener_jugador(player_id):
 
     perfil = api_get(f"players/{player_id}")
 
+    if not isinstance(perfil, dict):
+        return None
+
     PLAYER_CACHE[player_id] = (perfil, ahora)
 
     return perfil
 
 
 def ranking_valido(perfil):
+    if not isinstance(perfil, dict):
+        return False
+
     ranking = perfil.get("ranking")
 
     estado = str(
         perfil.get("ranking_status") or ""
     ).lower()
+
+    if isinstance(ranking, bool):
+        return False
 
     if not isinstance(ranking, (int, float)):
         return False
@@ -133,7 +198,6 @@ def identificar_no_favorito(p1, p2):
             return None
 
         # Ranking numericamente mayor = peor ranking.
-        # Por tanto, es el no favorito.
 
         if r1 > r2:
             return {
@@ -155,7 +219,7 @@ def identificar_no_favorito(p1, p2):
         return None
 
 
-# FILTRO DE JUEGOS EMPATADOS
+# JUEGOS EMPATADOS
 
 def juegos_actuales_empatados(score):
     if not isinstance(score, dict):
@@ -170,7 +234,6 @@ def juegos_actuales_empatados(score):
         if isinstance(valor, list):
             if not valor:
                 return None
-
             valor = valor[-1]
 
         if isinstance(valor, bool):
@@ -196,7 +259,7 @@ def juegos_actuales_empatados(score):
 # DETECCION BREAK POINT
 
 def es_break_point(score):
-    if not score:
+    if not isinstance(score, dict):
         return None
 
     if score.get("stale") is not False:
@@ -209,8 +272,11 @@ def es_break_point(score):
 
     observada = score.get("observed_age_seconds")
 
-    if observada is not None and observada > 120:
-        return None
+    if observada is not None:
+        if not isinstance(observada, (int, float)):
+            return None
+        if observada > 120:
+            return None
 
     if score.get("verdict") in (
         "withdrawn", "deferred", "withheld"
@@ -235,18 +301,16 @@ def es_break_point(score):
     def valor(p):
         p = str(p).upper()
 
-        if p in ("0", "15", "30", "40"):
-            return {
-                "0": 0,
-                "15": 1,
-                "30": 2,
-                "40": 3
-            }[p]
+        valores = {
+            "0": 0,
+            "15": 1,
+            "30": 2,
+            "40": 3,
+            "AD": 4,
+            "A": 4
+        }
 
-        if p in ("AD", "A"):
-            return 4
-
-        return None
+        return valores.get(p)
 
     v1 = valor(puntos[0])
     v2 = valor(puntos[1])
@@ -271,7 +335,7 @@ def es_break_point(score):
     return None
 
 
-# CONTROL DE ALERTAS DUPLICADAS DURANTE ESTA EJECUCION
+# CONTROL DE DUPLICADOS
 
 def clave_alerta(partido, score, receptor):
     return (
@@ -284,7 +348,7 @@ def clave_alerta(partido, score, receptor):
     )
 
 
-# ANALISIS DE CADA PARTIDO
+# ANALISIS DEL PARTIDO
 
 def analizar_partido(partido):
     if partido.get("status") != "live":
@@ -300,7 +364,7 @@ def analizar_partido(partido):
 
     score = partido.get("score")
 
-    if not score:
+    if not isinstance(score, dict):
         return
 
     # 1. Juegos empatados
@@ -319,7 +383,7 @@ def analizar_partido(partido):
     if not no_favorito:
         return
 
-    # 4. El break point debe pertenecer al no favorito
+    # 4. El break point pertenece al no favorito
     jugador_receptor = p1 if receptor == 1 else p2
 
     if jugador_receptor.get("id") != no_favorito["id"]:
@@ -350,20 +414,21 @@ def analizar_partido(partido):
 
     if enviados > 0:
         ALERTAS_ENVIADAS.add(clave)
-
-        print(
-            f"BREAK POINT VALIDADO: {partido.get('id')}"
-        )
+        print(f"BREAK POINT VALIDADO: {partido.get('id')}")
 
 
-# REVISION AUTOMATICA: UNA SOLA VEZ
+# REVISION
 
 def revisar_alertas():
-    partidos = obtener_partidos_en_vivo()
+    try:
+        partidos = obtener_partidos_en_vivo()
 
-    print(
-        f"Partidos encontrados en vivo: {len(partidos)}"
-    )
+    except Exception as error:
+        print(f"⚠️ No se pudieron obtener partidos: {error}")
+        print("Revisión terminada sin alertas.")
+        return
+
+    print(f"Partidos encontrados en vivo: {len(partidos)}")
 
     for partido in partidos:
         try:
@@ -374,6 +439,8 @@ def revisar_alertas():
                 f"Error analizando partido "
                 f"{partido.get('id')}: {error}"
             )
+
+    print("✅ Análisis terminado.")
 
 
 # INICIO
@@ -389,7 +456,7 @@ def main():
         raise RuntimeError("Falta TELEGRAM_CHAT_ID en GitHub Secrets")
 
     print("🏆 REYES SPORALERT ACTIVADO")
-    print("⏱️ Una revision por ejecucion")
+    print("⏱️ Una revisión por ejecución")
     print("🎾 Solo no favoritos")
     print("📊 Diferencia de ranking: 100-500")
     print("🟢 Juegos empatados")
@@ -399,8 +466,9 @@ def main():
 
     revisar_alertas()
 
-    print("✅ Revision terminada. GitHub puede cerrar el proceso.")
+    print("✅ Revisión terminada.")
 
 
 if __name__ == "__main__":
     main()
+
