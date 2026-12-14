@@ -13,10 +13,14 @@ CHAT_IDS = set()
 PLAYER_CACHE = {}
 ALERTAS_ENVIADAS = set()
 
-INTERVALO_REVISION = 30
+# CONFIGURACION
+INTERVALO_REVISION = 3600
 DIFERENCIA_MINIMA = 100
 DIFERENCIA_MAXIMA = 500
+CACHE_RANKING_SEGUNDOS = 21600
 
+
+# CONEXION API
 
 def api_get(endpoint, params=None):
     respuesta = requests.get(
@@ -59,16 +63,19 @@ def obtener_partidos_en_vivo():
     return datos.get("data", [])
 
 
+# RANKINGS
+
 def obtener_jugador(player_id):
     ahora = time.time()
 
     if player_id in PLAYER_CACHE:
         perfil, guardado = PLAYER_CACHE[player_id]
 
-        if ahora - guardado < 21600:
+        if ahora - guardado < CACHE_RANKING_SEGUNDOS:
             return perfil
 
     perfil = api_get(f"players/{player_id}")
+
     PLAYER_CACHE[player_id] = (perfil, ahora)
 
     return perfil
@@ -113,6 +120,7 @@ def identificar_no_favorito(p1, p2):
         ):
             return None
 
+        # Ranking numericamente mayor = no favorito
         if r1 > r2:
             return {
                 "id": p1["id"],
@@ -133,7 +141,7 @@ def identificar_no_favorito(p1, p2):
         return None
 
 
-# FILTRO GENERAL DE JUEGOS EMPATADOS
+# FILTRO DE JUEGOS EMPATADOS
 
 def juegos_actuales_empatados(score):
     if not isinstance(score, dict):
@@ -171,7 +179,7 @@ def juegos_actuales_empatados(score):
     return juegos1 == juegos2
 
 
-# DETECCIÓN DE BREAK POINT
+# DETECCION BREAK POINT
 
 def es_break_point(score):
     if not score:
@@ -187,9 +195,8 @@ def es_break_point(score):
 
     observada = score.get("observed_age_seconds")
 
-    if observada is not None:
-        if observada > 120:
-            return None
+    if observada is not None and observada > 120:
+        return None
 
     if score.get("verdict") in (
         "withdrawn", "deferred", "withheld"
@@ -250,6 +257,8 @@ def es_break_point(score):
     return None
 
 
+# CONTROL DE ALERTAS DUPLICADAS
+
 def clave_alerta(partido, score, receptor):
     return (
         partido.get("id"),
@@ -261,7 +270,7 @@ def clave_alerta(partido, score, receptor):
     )
 
 
-# SISTEMA AUTOMÁTICO DE ALERTAS
+# ALERTAS AUTOMATICAS
 
 def analizar_partido(partido):
     if partido.get("status") != "live":
@@ -280,25 +289,25 @@ def analizar_partido(partido):
     if not score:
         return
 
-    # Primero: juegos empatados
+    # 1. Juegos empatados
     if not juegos_actuales_empatados(score):
         return
 
-    # Segundo: detectar break point
+    # 2. Break point activo
     receptor = es_break_point(score)
 
     if receptor is None:
         return
 
-    # Tercero: identificar no favorito
+    # 3. Identificar no favorito
     no_favorito = identificar_no_favorito(p1, p2)
 
     if not no_favorito:
         return
 
+    # 4. El break point pertenece al no favorito
     jugador_receptor = p1 if receptor == 1 else p2
 
-    # Cuarto: break point del no favorito
     if jugador_receptor.get("id") != no_favorito["id"]:
         return
 
@@ -310,10 +319,11 @@ def analizar_partido(partido):
     mensaje = (
         "🚨 REYES SPORALERT 🚨\n\n"
         "🎾 OPORTUNIDAD DE BREAK POINT\n\n"
-        "🟢 FILTRO: JUEGOS EMPATADOS\n\n"
+        "🟢 JUEGOS EMPATADOS\n"
+        "🟢 SOLO NO FAVORITO\n\n"
         f"👤 No favorito: {no_favorito['nombre']}\n"
         f"📊 Ranking: {no_favorito['ranking']}\n"
-        f"📈 Diferencia de ranking: {no_favorito['diferencia']}\n\n"
+        f"📈 Diferencia: {no_favorito['diferencia']}\n\n"
         f"🏆 {partido.get('tournament', 'Torneo no disponible')}\n"
         f"⚔️ {p1.get('name')} vs {p2.get('name')}\n"
         f"📊 Sets: {score.get('sets')}\n"
@@ -326,13 +336,14 @@ def analizar_partido(partido):
 
     if enviados > 0:
         ALERTAS_ENVIADAS.add(clave)
+
         print(
             f"BREAK POINT VALIDADO: {partido.get('id')}"
         )
 
 
-# CONSULTA DE TENIS
-# AHORA TAMBIÉN FILTRA JUEGOS EMPATADOS
+# INFORMACION DE TENIS
+# SOLO PARTIDOS EMPATADOS CON NO FAVORITO VALIDO
 
 def consultar_tenis(chat_id):
     try:
@@ -353,16 +364,38 @@ def consultar_tenis(chat_id):
 
             score = partido.get("score") or {}
 
-            if juegos_actuales_empatados(score):
-                partidos_filtrados.append(partido)
+            # Juegos empatados
+            if not juegos_actuales_empatados(score):
+                continue
+
+            jugadores = partido.get("players") or {}
+
+            p1 = jugadores.get("p1") or {}
+            p2 = jugadores.get("p2") or {}
+
+            if not p1.get("id") or not p2.get("id"):
+                continue
+
+            # Debe existir un no favorito valido
+            no_favorito = identificar_no_favorito(p1, p2)
+
+            if not no_favorito:
+                continue
+
+            partidos_filtrados.append(
+                (partido, no_favorito)
+            )
 
         if not partidos_filtrados:
             enviar_mensaje(
                 chat_id,
                 "🎾 REYES SPORALERT\n\n"
-                f"Partidos en vivo revisados: {len(partidos)}\n\n"
-                "No hay partidos con juegos empatados "
-                "en el set actual."
+                f"Partidos revisados: {len(partidos)}\n\n"
+                "No hay partidos que cumplan todos "
+                "los filtros:\n\n"
+                "• Juegos empatados\n"
+                "• No favorito identificado\n"
+                "• Diferencia de ranking 100-500"
             )
             return
 
@@ -370,11 +403,15 @@ def consultar_tenis(chat_id):
             chat_id,
             "🏆 REYES SPORALERT\n\n"
             f"Partidos en vivo: {len(partidos)}\n"
-            f"Partidos con juegos empatados: "
-            f"{len(partidos_filtrados)}"
+            f"Partidos válidos: {len(partidos_filtrados)}\n\n"
+            "🟢 FILTROS ACTIVOS:\n"
+            "Juegos empatados\n"
+            "Solo no favoritos\n"
+            "Ranking diferencial 100-500"
         )
 
-        for partido in partidos_filtrados[:15]:
+        for partido, no_favorito in partidos_filtrados[:15]:
+
             jugadores = partido.get("players") or {}
 
             p1 = jugadores.get("p1") or {}
@@ -383,14 +420,15 @@ def consultar_tenis(chat_id):
             score = partido.get("score") or {}
 
             mensaje = (
-                f"🎾 {p1.get('name', 'Jugador 1')} vs "
-                f"{p2.get('name', 'Jugador 2')}\n"
-                f"🏆 {partido.get('tournament', 'Sin torneo')}\n"
-                f"Estado: {partido.get('status')}\n"
-                f"🟢 Juegos empatados: {score.get('games')}\n"
-                f"Sets: {score.get('sets')}\n"
-                f"Puntos: {score.get('points')}\n"
-                f"Saca: jugador {score.get('server')}"
+                f"🎾 {p1.get('name')} vs {p2.get('name')}\n"
+                f"🏆 {partido.get('tournament', 'Sin torneo')}\n\n"
+                f"👤 No favorito: {no_favorito['nombre']}\n"
+                f"📊 Ranking: {no_favorito['ranking']}\n"
+                f"📈 Diferencia: {no_favorito['diferencia']}\n\n"
+                f"📊 Sets: {score.get('sets')}\n"
+                f"🎾 Juegos: {score.get('games')}\n"
+                f"🔥 Puntos: {score.get('points')}\n"
+                f"🎯 Saca: jugador {score.get('server')}"
             )
 
             enviar_mensaje(chat_id, mensaje)
@@ -422,10 +460,10 @@ def procesar_mensaje(mensaje):
         enviar_mensaje(
             chat_id,
             "🏆 REYES SPORALERT ACTIVADO\n\n"
-            "🎾 /tenis - Consultar partidos empatados\n"
+            "🎾 /tenis - Ver no favoritos\n"
             "🚨 /alertas - Estado del sistema\n"
             "ℹ️ /ayuda - Comandos disponibles\n\n"
-            "Las alertas automáticas están activadas."
+            "Sistema automático activado."
         )
 
     elif comando == "/tenis":
@@ -439,10 +477,11 @@ def procesar_mensaje(mensaje):
             chat_id,
             "🚨 REYES SPORALERT\n\n"
             "Sistema automático: ACTIVO\n"
-            "Revisión: cada 30 segundos\n"
+            "Revisión: cada 60 minutos\n"
             "Filtro ranking: 100-500\n"
+            "Jugador: solo no favorito\n"
             "Break Point: obligatorio\n"
-            "Juegos: empatados en set actual\n"
+            "Juegos: empatados\n"
             "Competiciones: todas\n"
             "Datos: endpoints FREE"
         )
@@ -451,17 +490,21 @@ def procesar_mensaje(mensaje):
         enviar_mensaje(
             chat_id,
             "/start - Activar bot\n"
-            "/tenis - Ver partidos empatados\n"
-            "/alertas - Estado de alertas\n"
+            "/tenis - Ver no favoritos\n"
+            "/alertas - Estado del sistema\n"
             "/ayuda - Ayuda"
         )
 
 
-# REVISIÓN AUTOMÁTICA
+# REVISION AUTOMATICA
 
 def revisar_alertas():
     try:
         partidos = obtener_partidos_en_vivo()
+
+        print(
+            f"Revisando {len(partidos)} partidos en vivo"
+        )
 
         for partido in partidos:
             try:
@@ -474,7 +517,7 @@ def revisar_alertas():
         print(f"Error revisando partidos: {error}")
 
 
-# INICIO DEL BOT
+# INICIO
 
 def main():
     if not TOKEN:
@@ -484,8 +527,10 @@ def main():
         raise RuntimeError("Falta LIVE_TENNIS_API_KEY")
 
     print("🏆 REYES SPORALERT ACTIVADO")
-    print("🎾 Filtro de juegos empatados activado")
-    print("🚨 Break Point del no favorito activado")
+    print("⏱️ Revision cada 60 minutos")
+    print("🎾 Solo no favoritos")
+    print("🟢 Juegos empatados")
+    print("🚨 Break Point obligatorio")
 
     requests.post(
         f"{TELEGRAM_URL}/deleteWebhook",
@@ -537,7 +582,7 @@ def main():
                 ultima_revision = ahora
 
         except requests.RequestException as error:
-            print(f"Error de conexión: {error}")
+            print(f"Error de conexion: {error}")
             time.sleep(5)
 
         except Exception as error:
@@ -547,4 +592,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
