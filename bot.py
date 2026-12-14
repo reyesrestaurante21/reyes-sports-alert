@@ -9,12 +9,17 @@ LIVE_API_KEY = os.getenv("LIVE_TENNIS_API_KEY")
 BASE_URL = "https://api.livetennisapi.com/api/public/v1"
 TELEGRAM_URL = f"https://api.telegram.org/bot{TOKEN}"
 
-CHAT_IDS = set()
+# Chat de Telegram guardado en GitHub Secrets.
+CHAT_IDS = [
+    chat.strip()
+    for chat in os.getenv("TELEGRAM_CHAT_ID", "").split(",")
+    if chat.strip()
+]
+
 PLAYER_CACHE = {}
 ALERTAS_ENVIADAS = set()
 
 # CONFIGURACION
-INTERVALO_REVISION = 3600
 DIFERENCIA_MINIMA = 100
 DIFERENCIA_MAXIMA = 500
 CACHE_RANKING_SEGUNDOS = 21600
@@ -36,7 +41,10 @@ def api_get(endpoint, params=None):
 def enviar_mensaje(chat_id, mensaje):
     respuesta = requests.post(
         f"{TELEGRAM_URL}/sendMessage",
-        json={"chat_id": chat_id, "text": mensaje},
+        json={
+            "chat_id": chat_id,
+            "text": mensaje
+        },
         timeout=20
     )
     respuesta.raise_for_status()
@@ -45,10 +53,12 @@ def enviar_mensaje(chat_id, mensaje):
 def enviar_a_todos(mensaje):
     enviados = 0
 
-    for chat_id in list(CHAT_IDS):
+    for chat_id in CHAT_IDS:
         try:
             enviar_mensaje(chat_id, mensaje)
             enviados += 1
+            print(f"Alerta enviada a {chat_id}")
+
         except Exception as error:
             print(f"Error enviando alerta: {error}")
 
@@ -60,6 +70,7 @@ def obtener_partidos_en_vivo():
         "matches",
         {"status": "live", "limit": 100}
     )
+
     return datos.get("data", [])
 
 
@@ -83,6 +94,7 @@ def obtener_jugador(player_id):
 
 def ranking_valido(perfil):
     ranking = perfil.get("ranking")
+
     estado = str(
         perfil.get("ranking_status") or ""
     ).lower()
@@ -120,7 +132,9 @@ def identificar_no_favorito(p1, p2):
         ):
             return None
 
-        # Ranking numericamente mayor = no favorito
+        # Ranking numericamente mayor = peor ranking.
+        # Por tanto, es el no favorito.
+
         if r1 > r2:
             return {
                 "id": p1["id"],
@@ -257,7 +271,7 @@ def es_break_point(score):
     return None
 
 
-# CONTROL DE ALERTAS DUPLICADAS
+# CONTROL DE ALERTAS DUPLICADAS DURANTE ESTA EJECUCION
 
 def clave_alerta(partido, score, receptor):
     return (
@@ -270,7 +284,7 @@ def clave_alerta(partido, score, receptor):
     )
 
 
-# ALERTAS AUTOMATICAS
+# ANALISIS DE CADA PARTIDO
 
 def analizar_partido(partido):
     if partido.get("status") != "live":
@@ -305,7 +319,7 @@ def analizar_partido(partido):
     if not no_favorito:
         return
 
-    # 4. El break point pertenece al no favorito
+    # 4. El break point debe pertenecer al no favorito
     jugador_receptor = p1 if receptor == 1 else p2
 
     if jugador_receptor.get("id") != no_favorito["id"]:
@@ -342,179 +356,24 @@ def analizar_partido(partido):
         )
 
 
-# INFORMACION DE TENIS
-# SOLO PARTIDOS EMPATADOS CON NO FAVORITO VALIDO
-
-def consultar_tenis(chat_id):
-    try:
-        partidos = obtener_partidos_en_vivo()
-
-        if not partidos:
-            enviar_mensaje(
-                chat_id,
-                "🎾 No hay partidos en vivo."
-            )
-            return
-
-        partidos_filtrados = []
-
-        for partido in partidos:
-            if partido.get("status") != "live":
-                continue
-
-            score = partido.get("score") or {}
-
-            # Juegos empatados
-            if not juegos_actuales_empatados(score):
-                continue
-
-            jugadores = partido.get("players") or {}
-
-            p1 = jugadores.get("p1") or {}
-            p2 = jugadores.get("p2") or {}
-
-            if not p1.get("id") or not p2.get("id"):
-                continue
-
-            # Debe existir un no favorito valido
-            no_favorito = identificar_no_favorito(p1, p2)
-
-            if not no_favorito:
-                continue
-
-            partidos_filtrados.append(
-                (partido, no_favorito)
-            )
-
-        if not partidos_filtrados:
-            enviar_mensaje(
-                chat_id,
-                "🎾 REYES SPORALERT\n\n"
-                f"Partidos revisados: {len(partidos)}\n\n"
-                "No hay partidos que cumplan todos "
-                "los filtros:\n\n"
-                "• Juegos empatados\n"
-                "• No favorito identificado\n"
-                "• Diferencia de ranking 100-500"
-            )
-            return
-
-        enviar_mensaje(
-            chat_id,
-            "🏆 REYES SPORALERT\n\n"
-            f"Partidos en vivo: {len(partidos)}\n"
-            f"Partidos válidos: {len(partidos_filtrados)}\n\n"
-            "🟢 FILTROS ACTIVOS:\n"
-            "Juegos empatados\n"
-            "Solo no favoritos\n"
-            "Ranking diferencial 100-500"
-        )
-
-        for partido, no_favorito in partidos_filtrados[:15]:
-
-            jugadores = partido.get("players") or {}
-
-            p1 = jugadores.get("p1") or {}
-            p2 = jugadores.get("p2") or {}
-
-            score = partido.get("score") or {}
-
-            mensaje = (
-                f"🎾 {p1.get('name')} vs {p2.get('name')}\n"
-                f"🏆 {partido.get('tournament', 'Sin torneo')}\n\n"
-                f"👤 No favorito: {no_favorito['nombre']}\n"
-                f"📊 Ranking: {no_favorito['ranking']}\n"
-                f"📈 Diferencia: {no_favorito['diferencia']}\n\n"
-                f"📊 Sets: {score.get('sets')}\n"
-                f"🎾 Juegos: {score.get('games')}\n"
-                f"🔥 Puntos: {score.get('points')}\n"
-                f"🎯 Saca: jugador {score.get('server')}"
-            )
-
-            enviar_mensaje(chat_id, mensaje)
-
-    except Exception as error:
-        enviar_mensaje(
-            chat_id,
-            f"⚠️ Error consultando tenis: {error}"
-        )
-
-
-# COMANDOS TELEGRAM
-
-def procesar_mensaje(mensaje):
-    chat_id = mensaje.get("chat", {}).get("id")
-    texto = mensaje.get("text", "").strip()
-
-    if not chat_id:
-        return
-
-    comando = (
-        texto.split()[0].split("@")[0].lower()
-        if texto else ""
-    )
-
-    if comando == "/start":
-        CHAT_IDS.add(chat_id)
-
-        enviar_mensaje(
-            chat_id,
-            "🏆 REYES SPORALERT ACTIVADO\n\n"
-            "🎾 /tenis - Ver no favoritos\n"
-            "🚨 /alertas - Estado del sistema\n"
-            "ℹ️ /ayuda - Comandos disponibles\n\n"
-            "Sistema automático activado."
-        )
-
-    elif comando == "/tenis":
-        CHAT_IDS.add(chat_id)
-        consultar_tenis(chat_id)
-
-    elif comando == "/alertas":
-        CHAT_IDS.add(chat_id)
-
-        enviar_mensaje(
-            chat_id,
-            "🚨 REYES SPORALERT\n\n"
-            "Sistema automático: ACTIVO\n"
-            "Revisión: cada 60 minutos\n"
-            "Filtro ranking: 100-500\n"
-            "Jugador: solo no favorito\n"
-            "Break Point: obligatorio\n"
-            "Juegos: empatados\n"
-            "Competiciones: todas\n"
-            "Datos: endpoints FREE"
-        )
-
-    elif comando == "/ayuda":
-        enviar_mensaje(
-            chat_id,
-            "/start - Activar bot\n"
-            "/tenis - Ver no favoritos\n"
-            "/alertas - Estado del sistema\n"
-            "/ayuda - Ayuda"
-        )
-
-
-# REVISION AUTOMATICA
+# REVISION AUTOMATICA: UNA SOLA VEZ
 
 def revisar_alertas():
-    try:
-        partidos = obtener_partidos_en_vivo()
+    partidos = obtener_partidos_en_vivo()
 
-        print(
-            f"Revisando {len(partidos)} partidos en vivo"
-        )
+    print(
+        f"Partidos encontrados en vivo: {len(partidos)}"
+    )
 
-        for partido in partidos:
-            try:
-                analizar_partido(partido)
+    for partido in partidos:
+        try:
+            analizar_partido(partido)
 
-            except Exception as error:
-                print(f"Error en partido: {error}")
-
-    except Exception as error:
-        print(f"Error revisando partidos: {error}")
+        except Exception as error:
+            print(
+                f"Error analizando partido "
+                f"{partido.get('id')}: {error}"
+            )
 
 
 # INICIO
@@ -526,68 +385,21 @@ def main():
     if not LIVE_API_KEY:
         raise RuntimeError("Falta LIVE_TENNIS_API_KEY")
 
+    if not CHAT_IDS:
+        raise RuntimeError("Falta TELEGRAM_CHAT_ID en GitHub Secrets")
+
     print("🏆 REYES SPORALERT ACTIVADO")
-    print("⏱️ Revision cada 60 minutos")
+    print("⏱️ Una revision por ejecucion")
     print("🎾 Solo no favoritos")
+    print("📊 Diferencia de ranking: 100-500")
     print("🟢 Juegos empatados")
     print("🚨 Break Point obligatorio")
+    print("🌎 Competiciones: todas")
+    print("🔓 API: FREE")
 
-    requests.post(
-        f"{TELEGRAM_URL}/deleteWebhook",
-        json={"drop_pending_updates": False},
-        timeout=20
-    ).raise_for_status()
+    revisar_alertas()
 
-    offset = None
-    ultima_revision = 0
-
-    while True:
-        try:
-            parametros = {"timeout": 20}
-
-            if offset is not None:
-                parametros["offset"] = offset
-
-            respuesta = requests.get(
-                f"{TELEGRAM_URL}/getUpdates",
-                params=parametros,
-                timeout=25
-            )
-
-            respuesta.raise_for_status()
-
-            datos = respuesta.json()
-
-            if not datos.get("ok"):
-                raise RuntimeError(str(datos))
-
-            for actualizacion in datos.get("result", []):
-                offset = actualizacion["update_id"] + 1
-
-                mensaje = actualizacion.get("message")
-
-                if mensaje:
-                    try:
-                        procesar_mensaje(mensaje)
-
-                    except Exception as error:
-                        print(
-                            f"Error procesando mensaje: {error}"
-                        )
-
-            ahora = time.time()
-
-            if ahora - ultima_revision >= INTERVALO_REVISION:
-                revisar_alertas()
-                ultima_revision = ahora
-
-        except requests.RequestException as error:
-            print(f"Error de conexion: {error}")
-            time.sleep(5)
-
-        except Exception as error:
-            print(f"Error general: {error}")
-            time.sleep(5)
+    print("✅ Revision terminada. GitHub puede cerrar el proceso.")
 
 
 if __name__ == "__main__":
