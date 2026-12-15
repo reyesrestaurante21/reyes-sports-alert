@@ -64,12 +64,8 @@ def parse_time(value):
 def tennis_report():
     if not TENNIS_KEY:
         raise RuntimeError("Falta LIVE_TENNIS_API_KEY.")
+
     # /fixtures publica los nombres en player1_name y player2_name.
-    # Pedimos el máximo de filas permitido y seguimos solo si la API indica más páginas.
-    fixtures = []
-    offset = 0
-    for _ in range(5):
-        # Fixtures: los nombres correctos son player1_name y player2_name.
     # Paginación oficial: limit máximo 200 y offset hasta meta.has_more=false.
     fixtures = []
     offset = 0
@@ -128,7 +124,12 @@ def tennis_report():
             tour = item.get("tour") or "No informado"
             surface = item.get("surface") or "No informada"
             round_name = item.get("round_label") or item.get("round") or "No informada"
-            draw = "Clasificación" if item.get("is_qualifying") is True else ("Cuadro principal" if item.get("is_qualifying") is False else "Cuadro no indicado")
+            if item.get("is_qualifying") is True:
+                draw = "Clasificación"
+            elif item.get("is_qualifying") is False:
+                draw = "Cuadro principal"
+            else:
+                draw = "Cuadro no indicado"
             gender = item.get("gender") or "No indicado"
             lines.append(f"🕒 {start_time.strftime('%H:%M')} — {player1} vs {player2}")
             lines.append(f"🏆 {tournament} | {tour} | {gender}")
@@ -140,7 +141,7 @@ def tennis_report():
         lines.append(f"ℹ️ Se omitieron {incomplete} fixtures sin ambos nombres o sin hora confirmada. No se muestran marcadores de posición.")
     lines.extend([
         "",
-        "📊 Este bloque usa los campos reales del endpoint FREE /fixtures. El ranking básico está disponible en perfiles FREE; H2H e historial completo requieren BASIC, estadísticas recientes detalladas requieren PRO y estadísticas/modelo del partido requieren ULTRA.",
+        "📊 Datos de calendario obtenidos del endpoint FREE /fixtures. Los perfiles FREE pueden aportar ranking y datos biográficos; H2H e historial completo requieren BASIC, forma detallada por jugador requiere PRO y estadísticas/modelo de partido requieren ULTRA.",
         "No se inventan estadísticas, probabilidades ni pronósticos."
     ])
     send_telegram("\n".join(lines))
