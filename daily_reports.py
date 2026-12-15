@@ -137,7 +137,12 @@ def tennis_report():
         ranking = profile.get("ranking")
         rank_status = str(profile.get("ranking_status") or "").lower()
         if isinstance(ranking, int) and ranking > 0 and rank_status != "unranked":
-            parts.append(f"Ranking ATP/WTA: #{ranking}")
+            points = profile.get("ranking_points")
+            points_text = f" ({points} pts)" if isinstance(points, (int, float)) else ""
+            parts.append(f"Ranking ATP/WTA: #{ranking}{points_text}")
+            movement = profile.get("ranking_movement")
+            if movement in ("up", "down", "same"):
+                parts.append(f"Movimiento: {movement}")
         elif rank_status == "unranked":
             parts.append("Ranking ATP/WTA: sin clasificación vigente")
         else:
