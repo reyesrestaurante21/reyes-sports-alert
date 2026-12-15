@@ -92,6 +92,8 @@ def fetch_tennis_enrichment(api_key, target_date):
                 price2 = odds.get("k2")
 
             enriched[key] = {
+                "source_player1": name1,
+                "source_player2": name2,
                 "h2h": match.get("h2h"),
                 "h2h_matches": h2h.get("matchCount"),
                 "h2h_p1_wins": h2h.get("player1Wins"),
@@ -145,4 +147,20 @@ def fetch_tennis_enrichment(api_key, target_date):
 
 def find_enrichment(enriched, player1, player2):
     key = tuple(sorted((_norm_name(player1), _norm_name(player2))))
-    return enriched.get(key)
+    entry = enriched.get(key)
+    if not entry:
+        return None
+    result = dict(entry)
+    if _norm_name(result.get("source_player1")) != _norm_name(player1):
+        result["odds_p1"], result["odds_p2"] = result.get("odds_p2"), result.get("odds_p1")
+        result["h2h_p1_wins"], result["h2h_p2_wins"] = result.get("h2h_p2_wins"), result.get("h2h_p1_wins")
+        h2h = str(result.get("h2h") or "")
+        if "-" in h2h:
+            left, right = h2h.split("-", 1)
+            result["h2h"] = f"{right}-{left}"
+        stats = result.get("h2h_stats")
+        if isinstance(stats, dict):
+            stats = dict(stats)
+            stats["player1Stats"], stats["player2Stats"] = stats.get("player2Stats"), stats.get("player1Stats")
+            result["h2h_stats"] = stats
+    return result
