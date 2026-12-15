@@ -99,8 +99,42 @@ def fetch_tennis_enrichment(api_key, target_date):
                 "odds_p1": price1,
                 "odds_p2": price2,
                 "bookmaker": bookmaker,
+                "tour": str(match.get("type") or "").lower(),
+                "player1_id": p1.get("id"),
+                "player2_id": p2.get("id"),
             }
-        return enriched, f"consultada correctamente ({len(enriched)} partidos coincidentes)"
+
+        # Estadísticas agregadas de enfrentamientos previos: máximo 10 llamadas
+        # para respetar el límite de 50 solicitudes/día del plan FREE.
+        stats_added = 0
+        for entry in enriched.values():
+            tour = entry.get("tour")
+            player1_id = entry.get("player1_id")
+            player2_id = entry.get("player2_id")
+            h2h_count = entry.get("h2h_matches") or 0
+            if tour not in ("atp", "wta") or not player1_id or not player2_id or not h2h_count:
+                continue
+            if stats_added >= 10:
+                break
+            stats_url = f"{BASE_URL}/tennis/v2/{tour}/h2h/stats/{player1_id}/{player2_id}"
+            stats_response = requests.get(
+                stats_url,
+                headers=headers,
+                params={"includeAll": "true"},
+                timeout=TIMEOUT,
+            )
+            if stats_response.status_code == 429:
+                break
+            if stats_response.status_code == 403:
+                continue
+            stats_response.raise_for_status()
+            stats_payload = stats_response.json()
+            stats_data = stats_payload.get("data", {}) if isinstance(stats_payload, dict) else {}
+            if isinstance(stats_data, dict):
+                entry["h2h_stats"] = stats_data
+            stats_added += 1
+
+        return enriched, f"consultada correctamente ({len(enriched)} partidos; {stats_added} informes H2H estadísticos)"
     except requests.RequestException as exc:
         print(f"Tennis API enrichment error: {exc}")
         return {}, f"error de conexión: {type(exc).__name__}"
