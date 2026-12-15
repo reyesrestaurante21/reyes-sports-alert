@@ -33,6 +33,9 @@ jobs:
       - name: Instalar dependencias
         run: pip install -r requirements.txt
 
+      - name: Validar sintaxis Python
+        run: python -m py_compile bot.py tennis_cache.py
+
       - name: Ejecutar bot
         run: python bot.py
         env:
