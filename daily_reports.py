@@ -2,6 +2,7 @@ import os
 import sys
 import requests
 from tennis_cache import get_cached_profile
+from tennis_enrichment import fetch_tennis_enrichment, find_enrichment
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -110,6 +111,11 @@ def tennis_report():
 
     upcoming.sort(key=lambda row: row[0])
 
+    # Complemento FREE: H2H factual y cuotas prepartido.
+    enrichment_map, enrichment_status = fetch_tennis_enrichment(
+        os.getenv("TENNIS_RAPIDAPI_KEY"), today
+    )
+
     # Perfiles FREE: solo individuales, con caché compartida y presupuesto diario.
     profile_map = {}
     profile_status = {}
@@ -192,6 +198,16 @@ def tennis_report():
             lines.append(f"🏆 {tournament} | {tour} | {gender}")
             lines.append(f"🎾 Superficie: {surface} | Ronda: {round_name} | {draw}")
             lines.append(f"🆔 Fixture: {item.get('id', 'No disponible')} | Match ID: {item.get('match_id') or 'Aún no vinculado'}")
+            extra = find_enrichment(enrichment_map, player1, player2)
+            if extra:
+                h2h_text = extra.get("h2h")
+                if h2h_text:
+                    lines.append(f"🤝 H2H (enfrentamientos): {h2h_text}")
+                elif extra.get("h2h_matches") is not None:
+                    lines.append(f"🤝 H2H: {extra.get('h2h_matches')} partidos | {extra.get('h2h_p1_wins', 0)}-{extra.get('h2h_p2_wins', 0)}")
+                if extra.get("odds_p1") is not None or extra.get("odds_p2") is not None:
+                    provider = f" ({extra.get('bookmaker')})" if extra.get("bookmaker") else ""
+                    lines.append(f"💹 Cuotas prepartido{provider}: {player1} {extra.get('odds_p1', 'N/D')} | {player2} {extra.get('odds_p2', 'N/D')}")
             if "doubles" not in str(tour).lower():
                 lines.append(f"📊 {player1}: {profile_summary(item.get('player1_id'))}")
                 lines.append(f"📊 {player2}: {profile_summary(item.get('player2_id'))}")
@@ -203,7 +219,8 @@ def tennis_report():
         "",
         f"👤 Perfiles consultados/recuperados: {len(profile_map)} | Consultas nuevas en esta ejecución: {sum(1 for value in profile_status.values() if value == 'actualizado')}",
         "📊 Calendario y perfiles individuales consultados en endpoints FREE. La clasificación ITF puede no estar incluida en el perfil gratuito; no se sustituye por un ranking inventado.",
-        "⛔ H2H e historial detallado no están disponibles en el plan FREE; forma reciente detallada requiere PRO y estadísticas de servicio/modelo ULTRA.",
+        f"🔎 Tennis API complementaria: {enrichment_status}.",
+        "📌 H2H y cuotas son datos del proveedor; las cuotas no son una probabilidad propia ni una recomendación.",
         "No se inventan estadísticas, probabilidades ni pronósticos."
     ])
     send_telegram("\n".join(lines))
