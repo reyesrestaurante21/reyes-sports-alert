@@ -129,7 +129,13 @@ def fetch_tennis_enrichment(api_key, target_date):
                 break
             if stats_response.status_code == 403:
                 continue
-            stats_response.raise_for_status()
+            if stats_response.status_code == 404:
+                continue
+            try:
+                stats_response.raise_for_status()
+            except requests.RequestException as exc:
+                print(f"H2H stats skipped: {type(exc).__name__}")
+                continue
             stats_payload = stats_response.json()
             stats_data = stats_payload.get("data", {}) if isinstance(stats_payload, dict) else {}
             if isinstance(stats_data, dict):
@@ -158,7 +164,13 @@ def fetch_tennis_enrichment(api_key, target_date):
                 break
             if history_response.status_code == 403:
                 continue
-            history_response.raise_for_status()
+            if history_response.status_code == 404:
+                continue
+            try:
+                history_response.raise_for_status()
+            except requests.RequestException as exc:
+                print(f"H2H history skipped: {type(exc).__name__}")
+                continue
             history_payload = history_response.json()
             history_rows = history_payload.get("data", []) if isinstance(history_payload, dict) else []
             past = []
