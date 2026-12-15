@@ -1,6 +1,7 @@
 import os
 import sys
 import requests
+from tennis_cache import get_cached_profile
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -109,6 +110,54 @@ def tennis_report():
 
     upcoming.sort(key=lambda row: row[0])
 
+    # Perfiles FREE: solo individuales, con caché compartida y presupuesto diario.
+    profile_map = {}
+    profile_status = {}
+    profile_ids = []
+    for _, item, _, _ in upcoming:
+        tour = str(item.get("tour") or "").lower()
+        if "doubles" in tour or "double" in tour:
+            continue
+        for field in ("player1_id", "player2_id"):
+            player_id = item.get(field)
+            if player_id is not None and str(player_id) not in profile_ids:
+                profile_ids.append(str(player_id))
+
+    for player_id in profile_ids[:24]:
+        profile, status = get_cached_profile(player_id, TENNIS_KEY, TENNIS_BASE, TIMEOUT)
+        if profile:
+            profile_map[player_id] = profile
+        profile_status[player_id] = status
+
+    def profile_summary(player_id):
+        profile = profile_map.get(str(player_id))
+        if not profile:
+            return "Perfil: no disponible en la consulta gratuita"
+        parts = []
+        ranking = profile.get("ranking")
+        rank_status = str(profile.get("ranking_status") or "").lower()
+        if isinstance(ranking, int) and ranking > 0 and rank_status != "unranked":
+            parts.append(f"Ranking ATP/WTA: #{ranking}")
+        elif rank_status == "unranked":
+            parts.append("Ranking ATP/WTA: sin clasificación vigente")
+        else:
+            parts.append("Ranking ATP/WTA: no disponible")
+        country = profile.get("country")
+        if country:
+            parts.append(f"País: {country}")
+        hand = profile.get("hand")
+        if hand in ("R", "L"):
+            parts.append(f"Mano: {'derecha' if hand == 'R' else 'izquierda'}")
+        ratings = (profile.get("stats") or {}).get("ratings") if isinstance(profile.get("stats"), dict) else None
+        if isinstance(ratings, dict):
+            rating_parts = []
+            for key, value in ratings.items():
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    rating_parts.append(f"{key.upper()} {value:g}")
+            if rating_parts:
+                parts.append("Rating: " + ", ".join(rating_parts[:3]))
+        return " | ".join(parts)
+
     lines = [
         "🎾 REYES SPORALERT — INFORME DIARIO",
         f"📅 {today.isoformat()} | Hora de Ecuador",
@@ -135,13 +184,18 @@ def tennis_report():
             lines.append(f"🏆 {tournament} | {tour} | {gender}")
             lines.append(f"🎾 Superficie: {surface} | Ronda: {round_name} | {draw}")
             lines.append(f"🆔 Fixture: {item.get('id', 'No disponible')} | Match ID: {item.get('match_id') or 'Aún no vinculado'}")
+            if "doubles" not in str(tour).lower():
+                lines.append(f"📊 {player1}: {profile_summary(item.get('player1_id'))}")
+                lines.append(f"📊 {player2}: {profile_summary(item.get('player2_id'))}")
             lines.append("")
 
     if incomplete:
         lines.append(f"ℹ️ Se omitieron {incomplete} fixtures sin ambos nombres o sin hora confirmada. No se muestran marcadores de posición.")
     lines.extend([
         "",
-        "📊 Datos de calendario obtenidos del endpoint FREE /fixtures. Los perfiles FREE pueden aportar ranking y datos biográficos; H2H e historial completo requieren BASIC, forma detallada por jugador requiere PRO y estadísticas/modelo de partido requieren ULTRA.",
+        f"👤 Perfiles consultados/recuperados: {len(profile_map)} | Consultas nuevas en esta ejecución: {sum(1 for value in profile_status.values() if value == 'actualizado')}",
+        "📊 Calendario y perfiles individuales consultados en endpoints FREE. La clasificación ITF puede no estar incluida en el perfil gratuito; no se sustituye por un ranking inventado.",
+        "⛔ H2H e historial detallado no están disponibles en el plan FREE; forma reciente detallada requiere PRO y estadísticas de servicio/modelo ULTRA.",
         "No se inventan estadísticas, probabilidades ni pronósticos."
     ])
     send_telegram("\n".join(lines))
