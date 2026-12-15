@@ -69,6 +69,11 @@ def tennis_report():
     fixtures = []
     offset = 0
     for _ in range(5):
+        # Fixtures: los nombres correctos son player1_name y player2_name.
+    # Paginación oficial: limit máximo 200 y offset hasta meta.has_more=false.
+    fixtures = []
+    offset = 0
+    for _ in range(5):
         payload = get_json(
             f"{TENNIS_BASE}/fixtures",
             {"X-API-Key": TENNIS_KEY},
@@ -87,11 +92,10 @@ def tennis_report():
     for item in fixtures:
         if not isinstance(item, dict):
             continue
-        status = str(item.get("status") or "").lower()
-        if status != "scheduled":
+        if str(item.get("status") or "").lower() != "scheduled":
             continue
-        start = parse_time(item.get("start_time"))
-        if not start or start.date() != today:
+        start_time = parse_time(item.get("start_time"))
+        if not start_time or start_time.date() != today:
             continue
 
         player1 = str(item.get("player1_name") or "").strip()
@@ -105,9 +109,9 @@ def tennis_report():
             continue
         if fixture_id is not None:
             seen.add(fixture_id)
-        upcoming.append((start, item, player1, player2))
+        upcoming.append((start_time, item, player1, player2))
 
-    upcoming.sort(key=lambda pair: pair[0])
+    upcoming.sort(key=lambda row: row[0])
 
     lines = [
         "🎾 REYES SPORALERT — INFORME DIARIO",
@@ -119,19 +123,25 @@ def tennis_report():
     if not upcoming:
         lines.append("La API no devolvió partidos completos con nombres y hora confirmados para hoy.")
     else:
-        for start, item, player1, player2 in upcoming:
-            tournament = item.get("tournament") or "Torneo no indicado"
-            tour = item.get("tour") or "Circuito no indicado"
-            lines.append(f"🕒 {start.strftime('%H:%M')} — {player1} vs {player2}")
-            lines.append(f"🏆 {tournament} | {tour}")
+        for start_time, item, player1, player2 in upcoming:
+            tournament = item.get("tournament") or "No informado"
+            tour = item.get("tour") or "No informado"
+            surface = item.get("surface") or "No informada"
+            round_name = item.get("round_label") or item.get("round") or "No informada"
+            draw = "Clasificación" if item.get("is_qualifying") is True else ("Cuadro principal" if item.get("is_qualifying") is False else "Cuadro no indicado")
+            gender = item.get("gender") or "No indicado"
+            lines.append(f"🕒 {start_time.strftime('%H:%M')} — {player1} vs {player2}")
+            lines.append(f"🏆 {tournament} | {tour} | {gender}")
+            lines.append(f"🎾 Superficie: {surface} | Ronda: {round_name} | {draw}")
+            lines.append(f"🆔 Fixture: {item.get('id', 'No disponible')} | Match ID: {item.get('match_id') or 'Aún no vinculado'}")
             lines.append("")
 
     if incomplete:
-        lines.append(f"ℹ️ Se omitieron {incomplete} partidos sin los dos nombres confirmados. No se muestran marcadores de posición.")
+        lines.append(f"ℹ️ Se omitieron {incomplete} fixtures sin ambos nombres o sin hora confirmada. No se muestran marcadores de posición.")
     lines.extend([
         "",
-        "📊 El informe muestra los datos publicados por el endpoint gratuito. No se inventan estadísticas, probabilidades ni pronósticos.",
-        "Cuando no haya datos suficientes para evaluar una ventaja, se indicará claramente."
+        "📊 Este bloque usa los campos reales del endpoint FREE /fixtures. El ranking básico está disponible en perfiles FREE; H2H e historial completo requieren BASIC, estadísticas recientes detalladas requieren PRO y estadísticas/modelo del partido requieren ULTRA.",
+        "No se inventan estadísticas, probabilidades ni pronósticos."
     ])
     send_telegram("\n".join(lines))
 
