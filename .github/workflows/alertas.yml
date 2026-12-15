@@ -29,16 +29,16 @@ jobs:
       - name: Instalar dependencias
         run: pip install -r requirements.txt
 
-      - name: Save shared tennis player cache
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: .cache/tennis_player_profiles.json
-          key: tennis-player-cache-${{ github.run_id }}
-
       - name: Ejecutar bot
         run: python bot.py
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           LIVE_TENNIS_API_KEY: ${{ secrets.LIVE_TENNIS_API_KEY }}
+
+      - name: Save shared tennis player cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/tennis_player_profiles.json
+          key: tennis-player-cache-${{ github.run_id }}
