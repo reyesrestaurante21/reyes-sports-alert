@@ -20,7 +20,7 @@ jobs:
           python-version: "3.11"
 
       - name: Restore shared tennis player cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .cache/tennis_player_profiles.json
           key: tennis-player-cache-${{ github.run_id }}
@@ -29,6 +29,13 @@ jobs:
 
       - name: Install dependencies
         run: pip install -r requirements.txt
+
+      - name: Save shared tennis player cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/tennis_player_profiles.json
+          key: tennis-player-cache-${{ github.run_id }}
 
       - name: Send daily tennis report
         run: python daily_reports.py
