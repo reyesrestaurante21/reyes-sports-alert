@@ -1,0 +1,114 @@
+import os
+import re
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import requests
+
+BASE_URL = "https://tennis-api-atp-wta-itf.p.rapidapi.com"
+HOST = "tennis-api-atp-wta-itf.p.rapidapi.com"
+ECUADOR = ZoneInfo("America/Guayaquil")
+TIMEOUT = 25
+
+
+def _norm_name(value):
+    value = unicodedata.normalize("NFKD", str(value or ""))
+    value = "".join(ch for ch in value if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", "", value.lower())
+
+
+def _parse_date(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(ECUADOR).date()
+    except (TypeError, ValueError):
+        return None
+
+
+def fetch_tennis_enrichment(api_key, target_date):
+    """One FREE-tier request for upcoming matches, factual H2H and pre-match odds."""
+    if not api_key:
+        return {}, "no configurada (falta TENNIS_RAPIDAPI_KEY)"
+
+    utc_today = datetime.now(timezone.utc).date()
+    utc_tomorrow = utc_today + timedelta(days=1)
+    url = f"{BASE_URL}/tennis/v2/upcoming/matches"
+    headers = {"X-RapidAPI-Key": api_key, "X-RapidAPI-Host": HOST}
+    params = {
+        "dateFrom": utc_today.isoformat(),
+        "dateTo": utc_tomorrow.isoformat(),
+        "includeAll": "true",
+        "include": "all,fixtureDetails,metadata",
+        "limit": 200,
+    }
+
+    try:
+        response = requests.get(url, headers=headers, params=params, timeout=TIMEOUT)
+        if response.status_code == 403:
+            return {}, "sin acceso (HTTP 403); revisar plan o clave"
+        if response.status_code == 429:
+            return {}, "cuota gratuita agotada o límite temporal (HTTP 429)"
+        response.raise_for_status()
+        payload = response.json()
+        matches = payload.get("matches", []) if isinstance(payload, dict) else []
+        if not isinstance(matches, list):
+            return {}, "respuesta sin lista de partidos"
+
+        enriched = {}
+        for match in matches:
+            if not isinstance(match, dict):
+                continue
+            p1 = match.get("player1") or {}
+            p2 = match.get("player2") or {}
+            name1 = p1.get("name") if isinstance(p1, dict) else None
+            name2 = p2.get("name") if isinstance(p2, dict) else None
+            if not name1 or not name2:
+                continue
+            match_date = _parse_date(match.get("date") or match.get("startTime"))
+            if match_date != target_date:
+                continue
+            key = tuple(sorted((_norm_name(name1), _norm_name(name2))))
+            if not key[0] or not key[1]:
+                continue
+
+            h2h = match.get("h2hSummary") or {}
+            odds = match.get("odds") or {}
+            prematch = match.get("preMatchOdds") or {}
+            price1 = prematch.get("player1")
+            price2 = prematch.get("player2")
+            bookmaker = prematch.get("bookmaker") or odds.get("bookmaker")
+            if price1 is None:
+                price1 = p1.get("odd")
+            if price2 is None:
+                price2 = p2.get("odd")
+            if price1 is None:
+                price1 = odds.get("k1")
+            if price2 is None:
+                price2 = odds.get("k2")
+
+            enriched[key] = {
+                "h2h": match.get("h2h"),
+                "h2h_matches": h2h.get("matchCount"),
+                "h2h_p1_wins": h2h.get("player1Wins"),
+                "h2h_p2_wins": h2h.get("player2Wins"),
+                "odds_p1": price1,
+                "odds_p2": price2,
+                "bookmaker": bookmaker,
+            }
+        return enriched, f"consultada correctamente ({len(enriched)} partidos coincidentes)"
+    except requests.RequestException as exc:
+        print(f"Tennis API enrichment error: {exc}")
+        return {}, f"error de conexión: {type(exc).__name__}"
+    except (ValueError, TypeError, AttributeError) as exc:
+        print(f"Tennis API enrichment response error: {exc}")
+        return {}, "respuesta no reconocida"
+
+
+def find_enrichment(enriched, player1, player2):
+    key = tuple(sorted((_norm_name(player1), _norm_name(player2))))
+    return enriched.get(key)
