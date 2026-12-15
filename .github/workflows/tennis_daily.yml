@@ -1,5 +1,9 @@
 name: Reyes Daily Tennis Report
 
+concurrency:
+  group: reyes-tennis-free-api-budget
+  cancel-in-progress: false
+
 on:
   workflow_dispatch:
   schedule:
@@ -37,6 +41,7 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           LIVE_TENNIS_API_KEY: ${{ secrets.LIVE_TENNIS_API_KEY }}
+          TENNIS_PROFILE_RUN_LIMIT: 12
 
       - name: Save shared tennis player cache
         if: always()
