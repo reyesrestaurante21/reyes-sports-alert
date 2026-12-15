@@ -132,11 +132,12 @@ def tennis_report():
     def profile_summary(player_id):
         profile = profile_map.get(str(player_id))
         if not profile:
-            return "Perfil: no disponible en la consulta gratuita"
+            reason = profile_status.get(str(player_id), "sin ID de jugador")
+            return f"Perfil omitido: {reason}"
         parts = []
         ranking = profile.get("ranking")
         rank_status = str(profile.get("ranking_status") or "").lower()
-        if isinstance(ranking, int) and ranking > 0 and rank_status != "unranked":
+        if isinstance(ranking, int) and ranking > 0 and rank_status not in ("unranked", "unverified"):
             points = profile.get("ranking_points")
             points_text = f" ({points} pts)" if isinstance(points, (int, float)) else ""
             parts.append(f"Ranking ATP/WTA: #{ranking}{points_text}")
@@ -145,6 +146,8 @@ def tennis_report():
                 parts.append(f"Movimiento: {movement}")
         elif rank_status == "unranked":
             parts.append("Ranking ATP/WTA: sin clasificación vigente")
+        elif rank_status == "unverified" and isinstance(ranking, int) and ranking > 0:
+            parts.append(f"Ranking anterior/no verificado: #{ranking}")
         else:
             parts.append("Ranking ATP/WTA: no disponible")
         country = profile.get("country")
