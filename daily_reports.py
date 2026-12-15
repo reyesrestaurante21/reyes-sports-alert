@@ -64,48 +64,74 @@ def parse_time(value):
 def tennis_report():
     if not TENNIS_KEY:
         raise RuntimeError("Falta LIVE_TENNIS_API_KEY.")
-    payload = get_json(
-        f"{TENNIS_BASE}/fixtures",
-        {"X-API-Key": TENNIS_KEY}
-    )
-    fixtures = rows(payload)
+    # /fixtures publica los nombres en player1_name y player2_name.
+    # Pedimos el máximo de filas permitido y seguimos solo si la API indica más páginas.
+    fixtures = []
+    offset = 0
+    for _ in range(5):
+        payload = get_json(
+            f"{TENNIS_BASE}/fixtures",
+            {"X-API-Key": TENNIS_KEY},
+            {"limit": 200, "offset": offset}
+        )
+        fixtures.extend(rows(payload))
+        meta = payload.get("meta", {}) if isinstance(payload, dict) else {}
+        if not meta.get("has_more"):
+            break
+        offset += 200
+
     today = datetime.now(ECUADOR).date()
     upcoming = []
+    incomplete = 0
+    seen = set()
     for item in fixtures:
         if not isinstance(item, dict):
             continue
-        status = str(item.get("status", "")).lower()
-        if status not in ("scheduled", "upcoming", ""):
+        status = str(item.get("status") or "").lower()
+        if status != "scheduled":
             continue
-        start = parse_time(item.get("start_time") or item.get("start_at") or item.get("date"))
-        if start and start.date() == today:
-            upcoming.append((start, item))
+        start = parse_time(item.get("start_time"))
+        if not start or start.date() != today:
+            continue
+
+        player1 = str(item.get("player1_name") or "").strip()
+        player2 = str(item.get("player2_name") or "").strip()
+        if not player1 or not player2:
+            incomplete += 1
+            continue
+
+        fixture_id = item.get("id")
+        if fixture_id is not None and fixture_id in seen:
+            continue
+        if fixture_id is not None:
+            seen.add(fixture_id)
+        upcoming.append((start, item, player1, player2))
+
     upcoming.sort(key=lambda pair: pair[0])
 
     lines = [
         "🎾 REYES SPORALERT — INFORME DIARIO",
         f"📅 {today.isoformat()} | Hora de Ecuador",
-        "Partidos programados para hoy (ATP, WTA, Challenger e ITF cuando la API los incluya).",
+        "Partidos programados para hoy | ATP, WTA, Challenger e ITF.",
+        f"Partidos completos encontrados: {len(upcoming)}",
         ""
     ]
     if not upcoming:
-        lines.append("No se encontraron partidos programados para hoy en el endpoint gratuito /fixtures.")
+        lines.append("La API no devolvió partidos completos con nombres y hora confirmados para hoy.")
     else:
-        for start, item in upcoming[:35]:
-            players = item.get("players") or {}
-            p1 = players.get("p1") or {}
-            p2 = players.get("p2") or {}
-            names = item.get("name") or item.get("match_name")
-            if not names:
-                names = f"{p1.get('name', 'Jugador por confirmar')} vs {p2.get('name', 'Jugador por confirmar')}"
-            tournament = item.get("tournament") or item.get("tournament_name") or "Torneo no indicado"
-            tour = item.get("tour") or item.get("category") or "Circuito no indicado"
-            lines.append(f"🕒 {start.strftime('%H:%M')} — {names}")
+        for start, item, player1, player2 in upcoming:
+            tournament = item.get("tournament") or "Torneo no indicado"
+            tour = item.get("tour") or "Circuito no indicado"
+            lines.append(f"🕒 {start.strftime('%H:%M')} — {player1} vs {player2}")
             lines.append(f"🏆 {tournament} | {tour}")
             lines.append("")
+
+    if incomplete:
+        lines.append(f"ℹ️ Se omitieron {incomplete} partidos sin los dos nombres confirmados. No se muestran marcadores de posición.")
     lines.extend([
-        "ℹ️ El plan gratuito permite consultar fixtures y datos de jugadores, pero no aporta historial completo/H2H ni forma reciente suficiente para calcular una ventaja estadística fiable.",
-        "No se inventan pronósticos ni selecciones."
+        "",
+        "📊 El informe muestra los datos publicados por el endpoint gratuito. No se inventan estadísticas, probabilidades ni pronósticos.",
+        "Cuando no haya datos suficientes para evaluar una ventaja, se indicará claramente."
     ])
     send_telegram("\n".join(lines))
 
