@@ -7,7 +7,7 @@ CACHE_DIR = ".cache"
 CACHE_FILE = os.path.join(CACHE_DIR, "tennis_player_profiles.json")
 PROFILE_TTL_DAYS = 7
 DAILY_PROFILE_BUDGET = 65
-MAX_PROFILE_FETCHES_PER_RUN = 12
+MAX_PROFILE_FETCHES_PER_RUN = int(os.getenv('TENNIS_PROFILE_RUN_LIMIT', '12'))
 
 def _today_utc():
     return datetime.now(timezone.utc).date().isoformat()
