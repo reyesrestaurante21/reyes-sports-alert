@@ -34,6 +34,9 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Validate Python syntax
+        run: python -m py_compile daily_reports.py bot.py tennis_cache.py
+
       - name: Send daily tennis report
         run: python daily_reports.py
         env:
