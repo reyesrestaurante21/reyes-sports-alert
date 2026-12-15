@@ -217,6 +217,13 @@ def tennis_report():
                     lines.append(f"   1.er saque: {stats1.get('firstServePercentage', 'N/D')}% | {stats2.get('firstServePercentage', 'N/D')}%")
                     lines.append(f"   Puntos ganados con 1.er saque: {stats1.get('winningOnFirstServePercentage', 'N/D')}% | {stats2.get('winningOnFirstServePercentage', 'N/D')}%")
                     lines.append(f"   Break points convertidos: {stats1.get('breakpointsWonPercentage', 'N/D')}% | {stats2.get('breakpointsWonPercentage', 'N/D')}%")
+                for old in (extra.get("past_matches") or [])[:3]:
+                    date_text = str(old.get("date") or "Fecha N/D")[:10]
+                    score_text = old.get("score") or "Marcador N/D"
+                    event_text = old.get("tournament") or "Torneo N/D"
+                    winner_text = old.get("winner") or "Ganador N/D"
+                    loser_text = old.get("loser") or "Rival N/D"
+                    lines.append(f"   🗓️ {date_text} | {event_text}: {winner_text} venció a {loser_text} ({score_text})")
             if "doubles" not in str(tour).lower():
                 lines.append(f"📊 {player1}: {profile_summary(item.get('player1_id'))}")
                 lines.append(f"📊 {player2}: {profile_summary(item.get('player2_id'))}")
