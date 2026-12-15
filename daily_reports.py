@@ -208,6 +208,15 @@ def tennis_report():
                 if extra.get("odds_p1") is not None or extra.get("odds_p2") is not None:
                     provider = f" ({extra.get('bookmaker')})" if extra.get("bookmaker") else ""
                     lines.append(f"💹 Cuotas prepartido{provider}: {player1} {extra.get('odds_p1', 'N/D')} | {player2} {extra.get('odds_p2', 'N/D')}")
+                stats = extra.get("h2h_stats") or {}
+                stats1 = stats.get("player1Stats") or {}
+                stats2 = stats.get("player2Stats") or {}
+                if stats1 or stats2:
+                    lines.append(f"📈 Estadísticas en H2H ({stats.get('matchesCount', 'N/D')} partidos con datos):")
+                    lines.append(f"   Aces: {player1} {stats1.get('aces', 'N/D')} | {player2} {stats2.get('aces', 'N/D')}")
+                    lines.append(f"   1.er saque: {stats1.get('firstServePercentage', 'N/D')}% | {stats2.get('firstServePercentage', 'N/D')}%")
+                    lines.append(f"   Puntos ganados con 1.er saque: {stats1.get('winningOnFirstServePercentage', 'N/D')}% | {stats2.get('winningOnFirstServePercentage', 'N/D')}%")
+                    lines.append(f"   Break points convertidos: {stats1.get('breakpointsWonPercentage', 'N/D')}% | {stats2.get('breakpointsWonPercentage', 'N/D')}%")
             if "doubles" not in str(tour).lower():
                 lines.append(f"📊 {player1}: {profile_summary(item.get('player1_id'))}")
                 lines.append(f"📊 {player2}: {profile_summary(item.get('player2_id'))}")
