@@ -2,6 +2,7 @@
 import os
 import time
 import requests
+from tennis_cache import get_cached_profile
 
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 LIVE_API_KEY = os.getenv("LIVE_TENNIS_API_KEY")
@@ -141,13 +142,14 @@ def obtener_jugador(player_id):
         if ahora - guardado < CACHE_RANKING_SEGUNDOS:
             return perfil
 
-    perfil = api_get(f"players/{player_id}")
-
+    perfil, estado = get_cached_profile(
+        player_id, LIVE_API_KEY, BASE_URL, TIMEOUT_API
+    )
     if not isinstance(perfil, dict):
+        print(f"Perfil {player_id} omitido: {estado}")
         return None
 
     PLAYER_CACHE[player_id] = (perfil, ahora)
-
     return perfil
 
 
