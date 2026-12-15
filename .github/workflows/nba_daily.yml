@@ -1,0 +1,32 @@
+name: Reyes Daily NBA Report
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 23 * * *"
+
+jobs:
+  nba-report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: daily-reports-setup
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Send daily NBA report
+        run: python daily_reports.py
+        env:
+          REPORT_MODE: nba
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          STATYX_API_KEY: ${{ secrets.STATYX_API_KEY }}
+          HOOPSAPI_KEY: ${{ secrets.HOOPSAPI_KEY }}
