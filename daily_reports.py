@@ -258,6 +258,11 @@ def tennis_report():
         )
         key = matchup_key(match["p1"], match["p2"])
         if isinstance(data, dict) and data:
+            # Una sola ficha por cruce: añadir calendario, cuotas y resumen H2H
+            # del otro endpoint si RapidAPI también reconoce este partido.
+            schedule_info = match["item"].get("_rapidapi") or {}
+            if schedule_info:
+                data["schedule_enrichment"] = schedule_info
             deep_data[key] = data
         rapid_status[key] = status
 
