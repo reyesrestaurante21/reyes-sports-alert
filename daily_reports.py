@@ -355,6 +355,10 @@ def tennis_report():
         if underdog_data["form_rate"] is not None and favorite_data["form_rate"] is not None:
             factors.append(underdog_data["form_rate"] - favorite_data["form_rate"])
             weights.append(0.35)
+        # El ranking mejor (número menor) aporta una señal moderada a favor del favorito.
+        ranking_signal = -min(1.0, match["difference"] / 250.0)
+        factors.append(ranking_signal)
+        weights.append(0.10)
         comparable_serve_keys = (
             "firstServePercentage",
             "winningOnFirstServePercentage",
