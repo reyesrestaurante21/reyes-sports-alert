@@ -520,7 +520,7 @@ def tennis_report():
     for match in deep_candidates:
         aces_data, aces_message = fetch_aces_matchup(
             os.getenv("ACESAPI_API_KEY"), match["p1"], match["p2"],
-            match["item"].get("surface")
+            match["item"].get("surface"), match["item"].get("tour")
         )
         key = matchup_key(match["p1"], match["p2"])
         if aces_data:
@@ -720,9 +720,13 @@ def tennis_report():
                 for recent in (item.get("recent_matches") or [])[:5]:
                     if not isinstance(recent, dict):
                         continue
-                    result = "V" if str(recent.get("winner_id")) == str(recent.get("player1_id")) and str(recent.get("player1_id")) == str(player.get("player_id")) else ""
-                    if not result:
-                        result = "D" if str(recent.get("winner_id")) not in ("", "None", str(player.get("player_id"))) else "V"
+                    winner_id = recent.get("winner_id")
+                    player_id = player.get("player_id")
+                    result = (
+                        "V" if winner_id is not None and str(winner_id) == str(player_id)
+                        else "D" if winner_id is not None
+                        else ""
+                    )
                     detail = " | ".join(str(v) for v in (
                         recent.get("match_date"), result, recent.get("tournament"),
                         recent.get("surface"), recent.get("score")
