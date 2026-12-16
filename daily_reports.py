@@ -236,46 +236,59 @@ def tennis_report_fallback():
     cito_key = os.getenv("CITOAPI_KEY")
 
     def show_recent(label, recent, provider):
-        if not isinstance(recent, list) or not recent:
+        valid = [match for match in recent if isinstance(match, dict)] if isinstance(recent, list) else []
+        if not valid:
+            lines.append(f"📚 Últimos 3 partidos de {label}: no disponibles en {provider}; no se inventan resultados.")
             return 0
         wins = losses = 0
-        lines.append(f"📚 Últimos 3 partidos de {label} ({provider}):")
-        for match in recent[:3]:
-            if not isinstance(match, dict):
-                continue
-            outcome = str(match.get("outcome") or match.get("result") or "").lower()
-            if outcome in ("v", "w", "win", "won", "victoria"):
+        lines.append(f"📚 ÚLTIMOS 3 PARTIDOS — {label} ({provider})")
+        for index, match in enumerate(valid[:3], 1):
+            outcome_value = match.get("outcome") or match.get("result") or match.get("won")
+            outcome = str(outcome_value or "").strip().lower()
+            if outcome in ("v", "w", "win", "won", "victoria", "true", "1"):
                 wins += 1
-            elif outcome in ("d", "l", "loss", "lost", "derrota"):
+            elif outcome in ("d", "l", "loss", "lost", "derrota", "false", "0"):
                 losses += 1
             fields = [
                 match.get("date") or match.get("match_date"),
-                match.get("outcome") or match.get("result"),
+                outcome_value,
                 ("vs " + str(match.get("opponent"))) if match.get("opponent") else None,
-                match.get("score"), match.get("tournament"), match.get("surface"),
+                match.get("score") or match.get("result_score"),
+                match.get("tournament"), match.get("surface"),
                 ("ranking rival #" + str(match.get("opponent_rank")))
                 if match.get("opponent_rank") else None,
             ]
             detail = " | ".join(str(value) for value in fields if value not in (None, ""))
             if detail:
-                lines.append("• " + detail)
+                lines.append(f"{index}. {detail}")
         if wins + losses:
-            lines.append(f"Balance registrado: {wins} victorias / {losses} derrotas.")
-        return wins + losses
+            lines.append(f"Balance en resultados identificados: {wins} victorias / {losses} derrotas.")
+        if len(valid) < 3:
+            lines.append(f"⚠️ La fuente solo devolvió {len(valid)} partido(s); se muestran todos los disponibles.")
+        return len(valid[:3])
 
     def show_cito_player_data(label):
         """Cito aporta ranking y forma como fuente independiente."""
         player_id, profile, profile_status = fetch_cito_player(cito_key, label)
         rank = None
         if isinstance(profile, dict):
-            rank = profile.get("current_rank")
-            if not isinstance(rank, (int, float)):
-                rank = profile.get("last_rank")
+            for field in ("current_rank", "singles_rank", "atp_rank", "wta_rank", "ranking", "rank", "last_rank"):
+                value = profile.get(field)
+                if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+                    rank = value
+                    break
         if isinstance(rank, (int, float)) and not isinstance(rank, bool) and rank > 0:
             lines.append(f"🏅 {label} — ranking: #{int(rank)} (Cito).")
+        else:
+            lines.append(f"🏅 {label} — ranking no disponible/verificable en Cito.")
         if player_id:
             form, form_status = fetch_cito_player_form(cito_key, player_id, limit=3)
-            show_recent(label, form, "Cito")
+            if form:
+                show_recent(label, form, "Cito")
+            else:
+                lines.append(f"📚 Últimos 3 partidos de {label}: Cito no devolvió forma reciente ({form_status}).")
+        else:
+            lines.append(f"📚 Últimos 3 partidos de {label}: no se pudo identificar al jugador en Cito.")
         return profile_status
 
     last_source = None
