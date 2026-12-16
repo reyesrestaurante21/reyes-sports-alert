@@ -402,7 +402,15 @@ def fetch_daily_matchup_analysis(api_key, player1_name, player2_name, max_recent
             if isinstance(stats_payload, dict):
                 root = stats_payload.get("recentStats") or stats_payload.get("data") or {}
                 if isinstance(root, dict):
-                    recent_stats = root.get("playerStats") or root.get("stats") or {}
+                    recent_stats = dict(root.get("playerStats") or root.get("stats") or {})
+                    def ratio_pct(numerator, denominator):
+                        n, d = recent_stats.get(numerator), recent_stats.get(denominator)
+                        if isinstance(n, (int, float)) and isinstance(d, (int, float)) and d > 0:
+                            return round(100 * n / d, 1)
+                        return None
+                    recent_stats["firstServePercentage"] = ratio_pct("firstServe", "firstServeOf")
+                    recent_stats["winningOnFirstServePercentage"] = ratio_pct("winningOnFirstServe", "winningOnFirstServeOf")
+                    recent_stats["winningOnSecondServePercentage"] = ratio_pct("winningOnSecondServe", "winningOnSecondServeOf")
             output["players"][side] = {
                 "identity": player, "profile": profile, "recent": recent,
                 "recent_stats": recent_stats if isinstance(recent_stats, dict) else {},
