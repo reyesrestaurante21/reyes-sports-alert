@@ -1,0 +1,29 @@
+name: Reyes Cito API Check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  cito-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Validate Cito integration syntax
+        run: python -m py_compile cito_enrichment.py cito_api_check.py
+
+      - name: Check Cito API only
+        run: python cito_api_check.py
+        env:
+          CITOAPI_KEY: ${{ secrets.CITOAPI_KEY }}
