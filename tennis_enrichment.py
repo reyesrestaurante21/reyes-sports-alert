@@ -327,10 +327,20 @@ def fetch_live_match_analysis(api_key, player1_name, player2_name, max_recent=5)
             for player in bucket.get("result", []) or []:
                 if not isinstance(player, dict) or player.get("id") is None:
                     continue
-                if _norm_name(player.get("name")) == _norm_name(name):
+                found_name = str(player.get("name") or "").strip()
+                exact = _norm_name(found_name) == _norm_name(name)
+                target_parts = str(name or "").casefold().replace(".", " ").split()
+                found_parts = found_name.casefold().replace(".", " ").split()
+                abbreviated = (
+                    len(target_parts) >= 2 and len(found_parts) >= 2
+                    and len(target_parts[0]) == 1
+                    and target_parts[0][:1] == found_parts[0][:1]
+                    and target_parts[-1] == found_parts[-1]
+                )
+                if exact or abbreviated:
                     candidates.append({
                         "id": player.get("id"),
-                        "name": player.get("name"),
+                        "name": found_name,
                         "tour": "atp" if category == "player_atp" else "wta",
                     })
         # Ambiguous cross-tour or same-name results are not guessed.
