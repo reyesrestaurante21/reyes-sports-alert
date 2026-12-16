@@ -234,7 +234,7 @@ def tennis_report():
     # Evita gastar RapidAPI en partidos al azar: prioriza diferencias reales
     # de ranking, pero mantiene diversidad en los torneos/horarios.
     ranked_matchups.sort(key=lambda x: (x["difference"], -x["underdog_rank"]), reverse=True)
-    deep_candidates = ranked_matchups[:6]
+    deep_candidates = ranked_matchups[:3]
 
     from tennis_enrichment import fetch_daily_matchup_analysis
     deep_data = {}
@@ -410,7 +410,7 @@ def tennis_report():
         })
 
     picks.sort(key=lambda x: x["score"], reverse=True)
-    picks = picks[:5]
+    picks = picks[:3]
 
     lines = [
         "🎾 REYES SPORALERT — POSIBLES GANADORES",
