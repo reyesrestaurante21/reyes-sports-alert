@@ -422,16 +422,17 @@ def analizar_partido(partido):
 
     # Esta alerta usa exclusivamente Live Tennis; no consulta otras APIs.
     mensaje_partes = [
-        "🚨 REYES SPORALERT 🚨",
+        "🚨 REYES SPORALERT — ALERTA EN VIVO",
         "",
-        "🎾 OPORTUNIDAD DE BREAK POINT",
+        "🎾 BREAK POINT DEL NO FAVORITO",
         "",
-        "🟢 JUEGOS EMPATADOS",
-        "🟢 SOLO NO FAVORITO",
+        "🟢 Juegos actuales empatados",
+        "🟢 Break point confirmado contra el servidor",
+        "🟢 No favorito identificado por ranking",
         "",
         f"👤 No favorito: {no_favorito['nombre']}",
         f"📊 Ranking: {no_favorito['ranking']}",
-        f"📈 Diferencia: {no_favorito['diferencia']}",
+        f"📈 Diferencia de ranking: {no_favorito['diferencia']} posiciones",
     ]
     tournament = partido.get("tournament")
     if tournament:
@@ -453,7 +454,12 @@ def analizar_partido(partido):
             profile_lines.append(f"👤 {player['name']}: {summary}")
     if profile_lines:
         mensaje_partes.extend(["", "📚 DATOS DE PERFIL LIVE TENNIS", *profile_lines])
-    mensaje_partes.extend(["", "⚠️ Señal estadística, no garantía de resultado."])
+    mensaje_partes.extend([
+        "",
+        "📡 Fuente de marcador y perfiles: Live Tennis",
+        "🔎 Filtros: diferencia de ranking 100–500 | juegos empatados | break point activo",
+        "⚠️ Señal estadística en vivo; no garantiza el resultado del juego ni del partido."
+    ])
     mensaje = "\n".join(mensaje_partes)
 
     enviados = enviar_a_todos(mensaje)
