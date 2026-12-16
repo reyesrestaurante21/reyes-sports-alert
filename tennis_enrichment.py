@@ -385,6 +385,10 @@ def fetch_daily_matchup_analysis(api_key, player1_name, player2_name, max_recent
                     continue
                 tournament = match.get("tournament") or {}
                 court = tournament.get("court") if isinstance(tournament, dict) else None
+                stat = match.get("stat") or {}
+                stat_side = 1 if str(player["id"]) == str(aid) else 2
+                aces = stat.get(f"aces{stat_side}") if isinstance(stat, dict) else None
+                double_faults = stat.get(f"doubleFaults{stat_side}") if isinstance(stat, dict) else None
                 recent.append({
                     "date": match.get("date"),
                     "opponent": opponent,
@@ -393,6 +397,8 @@ def fetch_daily_matchup_analysis(api_key, player1_name, player2_name, max_recent
                     "tournament": tournament.get("name") if isinstance(tournament, dict) else None,
                     "surface": court.get("name") if isinstance(court, dict) else court,
                     "result_type": match.get("result_type"),
+                    "aces": aces if isinstance(aces, (int, float)) else None,
+                    "double_faults": double_faults if isinstance(double_faults, (int, float)) else None,
                 })
 
             stats_payload = request_json(
