@@ -26,14 +26,24 @@ def get_json(url, headers, params=None):
         response = requests.get(url, headers=headers, params=params or {}, timeout=TIMEOUT)
         if response.status_code == 429:
             last_response = response
+            try:
+                limit_payload = response.json()
+            except ValueError:
+                limit_payload = {}
+            error_code = str(limit_payload.get("error") or "").lower() if isinstance(limit_payload, dict) else ""
+            scope = str(limit_payload.get("scope") or "").lower() if isinstance(limit_payload, dict) else ""
+            if scope == "day" or error_code == "abuse_throttled":
+                raise RuntimeError("Cuota diaria FREE de Live Tennis alcanzada; no se reintenta para proteger la clave.")
             retry_after = response.headers.get("Retry-After")
             try:
                 wait_seconds = int(retry_after)
             except (TypeError, ValueError):
                 wait_seconds = 20 * (attempt + 1)
+            if wait_seconds > 90:
+                raise RuntimeError("Live Tennis indicó una espera larga por límite; se detiene la consulta sin consumir más cuota.")
             wait_seconds = min(max(wait_seconds, 5), 90)
             if attempt < 3:
-                print(f"Live Tennis limitó la consulta (429); reintento en {wait_seconds}s.")
+                print(f"Live Tennis limitó la consulta por minuto (429); reintento en {wait_seconds}s.")
                 time.sleep(wait_seconds)
                 continue
         response.raise_for_status()
@@ -172,10 +182,10 @@ def tennis_report():
     # Live Tennis es la base del universo de partidos y de los rankings.
     # Se revisan cruces repartidos por toda la jornada, aprovechando la caché
     # y el presupuesto FREE de perfiles (máximo 65 perfiles nuevos al día).
-    if len(upcoming) <= 20:
+    if len(upcoming) <= 8:
         profile_candidates = upcoming
     else:
-        indexes = sorted({round(i * (len(upcoming) - 1) / 19) for i in range(20)})
+        indexes = sorted({round(i * (len(upcoming) - 1) / 7) for i in range(8)})
         profile_candidates = [upcoming[i] for i in indexes]
 
     live_profiles = {}
@@ -299,13 +309,13 @@ def tennis_report():
         factors, weights = [], []
         if underdog_data["form_rate"] is not None and favorite_data["form_rate"] is not None:
             factors.append(underdog_data["form_rate"] - favorite_data["form_rate"])
-            weights.append(0.40)
+            weights.append(0.35)
         if underdog_data["serve_avg"] is not None and favorite_data["serve_avg"] is not None:
             factors.append((underdog_data["serve_avg"] - favorite_data["serve_avg"]) / 100)
-            weights.append(0.30)
+            weights.append(0.25)
         if underdog_data["surface_rate"] is not None and favorite_data["surface_rate"] is not None:
             factors.append(underdog_data["surface_rate"] - favorite_data["surface_rate"])
-            weights.append(0.20)
+            weights.append(0.15)
         h2h = data.get("h2h") or []
         if h2h:
             identity1 = (p1.get("identity") or {}).get("name")
@@ -318,6 +328,28 @@ def tennis_report():
                 sum(1 for row in h2h if row.get("winner") == fav_identity)
             ) / h2h_total
             factors.append(h2h_diff)
+            weights.append(0.15)
+        # Live Tennis FREE incluye ratings/Elo en el perfil; solo se comparan
+        # claves homólogas de ambos jugadores, nunca escalas distintas.
+        def elo_values(value, prefix=""):
+            found = {}
+            if isinstance(value, dict):
+                for k, v in value.items():
+                    path = f"{prefix}.{k}" if prefix else str(k)
+                    if "elo" in str(k).lower() and number(v):
+                        found[path] = v
+                    elif isinstance(v, dict):
+                        found.update(elo_values(v, path))
+            return found
+        under_live = match["p1_live"] if underdog_side == "p1" else match["p2_live"]
+        fav_live = match["p2_live"] if underdog_side == "p1" else match["p1_live"]
+        under_elo = elo_values((under_live or {}).get("stats", {}).get("ratings") or {})
+        fav_elo = elo_values((fav_live or {}).get("stats", {}).get("ratings") or {})
+        shared_elo = sorted(set(under_elo) & set(fav_elo))
+        elo_key = next((k for k in shared_elo if k.lower().endswith("elo")), shared_elo[0] if shared_elo else None)
+        if elo_key:
+            elo_diff = max(-1.0, min(1.0, (under_elo[elo_key] - fav_elo[elo_key]) / 100.0))
+            factors.append(elo_diff)
             weights.append(0.10)
         if not factors:
             continue
@@ -348,12 +380,18 @@ def tennis_report():
             )
         if h2h:
             evidence.append(f"H2H registrado: {len(h2h)} partidos")
+        if elo_key:
+            evidence.append(f"Live Tennis {elo_key}: {under_elo[elo_key]:.0f} vs {fav_elo[elo_key]:.0f}")
         if underdog_data["physical_flags"]:
             evidence.append("Advertencia: retiro/abandono documentado en su historial reciente")
         live_profile = match["p1_live"] if underdog_side == "p1" else match["p2_live"]
         fav_profile = match["p2_live"] if underdog_side == "p1" else match["p1_live"]
         hand_underdog = (live_profile or {}).get("hand")
         hand_favorite = (fav_profile or {}).get("hand")
+        back_underdog = (live_profile or {}).get("backhand")
+        back_favorite = (fav_profile or {}).get("backhand")
+        if back_underdog in (1, 2) and back_favorite in (1, 2):
+            evidence.append("Revés: " + ("una mano" if back_underdog == 1 else "dos manos") + " vs " + ("una mano" if back_favorite == 1 else "dos manos"))
         if hand_underdog in ("R", "L") and hand_favorite in ("R", "L"):
             evidence.append(
                 "Mano dominante: " +
