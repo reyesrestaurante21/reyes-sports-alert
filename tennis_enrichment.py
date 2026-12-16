@@ -108,8 +108,8 @@ def fetch_tennis_enrichment(api_key, target_date):
                 "player2_id": p2.get("id"),
             }
 
-        # Estadísticas agregadas de enfrentamientos previos: máximo 10 llamadas
-        # para respetar el límite de 50 solicitudes/día del plan FREE.
+        # Estadísticas agregadas H2H: máximo 3 consultas por informe.
+        # La cuota FREE depende del plan vigente; limitar consumo hasta verificarla.
         stats_added = 0
         for entry in enriched.values():
             tour = entry.get("tour")
@@ -118,7 +118,7 @@ def fetch_tennis_enrichment(api_key, target_date):
             h2h_count = entry.get("h2h_matches") or 0
             if tour not in ("atp", "wta") or not player1_id or not player2_id or not h2h_count:
                 continue
-            if stats_added >= 10:
+            if stats_added >= 3:
                 break
             stats_url = f"{BASE_URL}/tennis/v2/{tour}/h2h/stats/{player1_id}/{player2_id}"
             stats_response = requests.get(
@@ -144,7 +144,7 @@ def fetch_tennis_enrichment(api_key, target_date):
                 entry["h2h_stats"] = stats_data
             stats_added += 1
 
-        # Historial de enfrentamientos: máximo 5 consultas adicionales por informe.
+        # Historial de enfrentamientos: máximo 3 consultas adicionales por informe.
         history_added = 0
         for entry in enriched.values():
             tour = entry.get("tour")
@@ -153,7 +153,7 @@ def fetch_tennis_enrichment(api_key, target_date):
             h2h_count = entry.get("h2h_matches") or 0
             if tour not in ("atp", "wta") or not player1_id or not player2_id or not h2h_count:
                 continue
-            if history_added >= 5:
+            if history_added >= 3:
                 break
             history_url = f"{BASE_URL}/tennis/v2/{tour}/h2h/matches/{player1_id}/{player2_id}"
             history_response = requests.get(
