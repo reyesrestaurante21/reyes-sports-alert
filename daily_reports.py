@@ -314,15 +314,38 @@ def tennis_report_fallback():
                 recent = player.get("recent") or []
                 show_recent(label, recent, "RapidAPI")
                 stats = player.get("recent_stats") or {}
-                first_in = stats.get("firstServePercentage")
-                first_won = stats.get("winningOnFirstServePercentage")
-                if isinstance(first_in, (int, float)):
-                    lines.append(f"🎾 Primer saque dentro: {first_in}%.")
-                if isinstance(first_won, (int, float)):
-                    lines.append(f"🎾 Puntos ganados con primer saque: {first_won}%.")
+                stat_labels = (
+                    ("firstServePercentage", "Primer saque dentro"),
+                    ("winningOnFirstServePercentage", "Puntos ganados con primer saque"),
+                    ("winningOnSecondServePercentage", "Puntos ganados con segundo saque"),
+                    ("returnPtsWinPercentage", "Puntos ganados al resto"),
+                )
+                shown_stats = []
+                for stat_key, stat_label in stat_labels:
+                    stat_value = stats.get(stat_key)
+                    if isinstance(stat_value, (int, float)) and not isinstance(stat_value, bool):
+                        shown_stats.append(f"{stat_label}: {stat_value:g}%")
+                if shown_stats:
+                    lines.append("📊 Rendimiento reciente: " + " | ".join(shown_stats) + ".")
             h2h = (data or {}).get("h2h") or []
             if h2h:
-                lines.append(f"🤝 Enfrentamientos directos registrados: {len(h2h)}.")
+                wins_p1 = sum(1 for match in h2h if str(match.get("winner") or "").casefold() == p1.casefold())
+                wins_p2 = sum(1 for match in h2h if str(match.get("winner") or "").casefold() == p2.casefold())
+                lines.append(
+                    f"🤝 H2H registrado: {p1} {wins_p1} victorias — "
+                    f"{p2} {wins_p2} victorias ({len(h2h)} partidos con ganador identificado)."
+                )
+                for match in h2h[:3]:
+                    detail = " | ".join(str(value) for value in (
+                        match.get("date"),
+                        (str(match.get("winner")) + " ganó") if match.get("winner") else None,
+                        match.get("score"),
+                        match.get("tournament"),
+                    ) if value not in (None, ""))
+                    if detail:
+                        lines.append("  • " + detail)
+            elif (data or {}).get("h2h_checked"):
+                lines.append("🤝 H2H: consulta completada; la API no devolvió enfrentamientos con ganador identificado.")
             lines.append(f"Estado de consulta RapidAPI: {status}.")
 
         elif source == "Cito":
