@@ -188,14 +188,10 @@ def fetch_recent_player_matches(api_key, players, max_players=12):
                 p1_id = p1.get("id") if isinstance(p1, dict) else None
                 p2_id = p2.get("id") if isinstance(p2, dict) else None
                 winner_id = match.get("match_winner") or match.get("winnerId")
-                if winner_id is None:
-                    winner_id = p1_id
                 if str(p1_id) == str(player_id):
                     opponent = p2_name
-                    won = str(winner_id) == str(player_id)
                 elif str(p2_id) == str(player_id):
                     opponent = p1_name
-                    won = str(winner_id) == str(player_id)
                 else:
                     # Do not infer the player's identity from a partial name.
                     continue
@@ -206,7 +202,8 @@ def fetch_recent_player_matches(api_key, players, max_players=12):
                     "date": match.get("date"),
                     "opponent": opponent,
                     "score": match.get("result") or match.get("score"),
-                    "outcome": "Victoria" if won else "Derrota",
+                    "outcome": ("Victoria" if str(winner_id) == str(player_id) else "Derrota")
+                    if winner_id is not None else None,
                     "tournament": tournament.get("name") if isinstance(tournament, dict) else None,
                     "round": round_info.get("name") if isinstance(round_info, dict) else None,
                     "stats": stat if isinstance(stat, dict) else {},
@@ -477,19 +474,18 @@ def fetch_live_match_analysis(api_key, player1_name, player2_name, max_recent=5)
                 a, b = match.get("player1") or {}, match.get("player2") or {}
                 aid, bid = a.get("id"), b.get("id")
                 winner_id = match.get("match_winner")
-                if winner_id is None:
-                    winner_id = aid  # Matchstat archived results list the winner as player1.
                 if str(player["id"]) == str(aid):
-                    opponent, won = b.get("name"), str(winner_id) == str(player["id"])
+                    opponent = b.get("name")
                 elif str(player["id"]) == str(bid):
-                    opponent, won = a.get("name"), str(winner_id) == str(player["id"])
+                    opponent = a.get("name")
                 else:
                     continue
                 cleaned.append({
                     "date": match.get("date"),
                     "opponent": opponent,
                     "score": match.get("result") or match.get("score"),
-                    "outcome": "Victoria" if won else "Derrota",
+                    "outcome": ("Victoria" if str(winner_id) == str(player["id"]) else "Derrota")
+                    if winner_id is not None else None,
                     "tournament": (match.get("tournament") or {}).get("name"),
                     "stats": match.get("stat") or match.get("stats") or {},
                 })
