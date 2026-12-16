@@ -5,6 +5,7 @@ import time
 from tennis_cache import get_cached_profile
 from tennis_enrichment import fetch_daily_matchup_analysis, fetch_tennis_enrichment, find_enrichment
 from cito_enrichment import fetch_cito_upcoming, find_cito_match
+from sportstats_enrichment import fetch_sportstats_matches, find_sportstats_match
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -235,6 +236,19 @@ def tennis_report():
         if cito_match:
             item["_cito"] = cito_match
     cito_overlap_count = sum(1 for _, item, _, _ in upcoming if item.get("_cito"))
+
+    # SportStatsAPI: una sola consulta gratuita de calendario por día.
+    # No se llaman estadísticas, Insights ni endpoints de pago.
+    sportstats_schedule, sportstats_status = fetch_sportstats_matches(
+        os.getenv("SPORTSTATSAPI_KEY"), today
+    )
+    for _, item, p1name, p2name in upcoming:
+        sportstats_match = find_sportstats_match(sportstats_schedule, p1name, p2name)
+        if sportstats_match:
+            item["_sportstats"] = sportstats_match
+    sportstats_overlap_count = sum(
+        1 for _, item, _, _ in upcoming if item.get("_sportstats")
+    )
 
     # No muestrear: recorrer todos los partidos del calendario.
     # La caché y el presupuesto compartido limitan solo perfiles nuevos.
@@ -504,6 +518,14 @@ def tennis_report():
             if cito_info.get("round"):
                 cito_detail += f" | {cito_info['round']}"
             evidence.append(cito_detail)
+        sportstats_info = match["item"].get("_sportstats") or {}
+        if sportstats_info:
+            sportstats_detail = "SportStatsAPI confirma el cruce"
+            if sportstats_info.get("tournament"):
+                sportstats_detail += f" | {sportstats_info['tournament']}"
+            if sportstats_info.get("tour"):
+                sportstats_detail += f" | {sportstats_info['tour']}"
+            evidence.append(sportstats_detail)
         schedule_info = data.get("schedule_enrichment") or {}
         if schedule_info:
             evidence.append("Partido coincidente en calendarios Live Tennis y RapidAPI")
@@ -569,9 +591,9 @@ def tennis_report():
         "🎾 REYES SPORALERT — POSIBLES GANADORES",
         f"📅 {today.isoformat()} | Hora de Ecuador",
         f"Partidos en calendario: {len(upcoming)} | Con perfiles/rankings comparables: {len(ranked_matchups)}",
-        f"Coincidencias de calendario: RapidAPI {rapid_overlap_count} | Cito {cito_overlap_count} | Análisis RapidAPI: {len(deep_data)}",
+        f"Coincidencias de calendario: RapidAPI {rapid_overlap_count} | Cito {cito_overlap_count} | SportStatsAPI {sportstats_overlap_count} | Análisis RapidAPI: {len(deep_data)}",
         f"Selecciones con evidencia: {len(picks)} | Perfiles Live Tennis nuevos: {profile_calls}",
-        f"Fuentes: Live Tennis + RapidAPI ({rapid_schedule_status}) + Cito ({cito_schedule_status}).",
+        f"Fuentes: Live Tennis + RapidAPI ({rapid_schedule_status}) + Cito ({cito_schedule_status}) + SportStatsAPI ({sportstats_status}).",
         "Cada partido se presenta una sola vez; solo se muestran datos que las fuentes devolvieron.",
         ""
     ]
@@ -607,7 +629,8 @@ def tennis_report():
             lines.append("")
 
     lines.extend([
-        "Fuentes consolidadas: Live Tennis (calendario, ranking y perfil) + RapidAPI (calendario, historial, estadísticas, H2H y cuotas cuando están disponibles) + Cito (verificación independiente de calendario).",
+        "Fuentes consolidadas: Live Tennis (calendario, ranking y perfil) + RapidAPI (calendario, historial, estadísticas, H2H y cuotas cuando están disponibles) + Cito y SportStatsAPI (verificación independiente de calendario).",
+        "Data: SportStatsAPI — https://sportstatsapi.com (fuente de calendario y resultados; uso gratuito no comercial)."
         "La velocidad de saque solo se incluirá si el proveedor entrega una medición verificable; no se estima por altura, mano ni ranking.",
         "No se inventan estilos de juego, lesiones, velocidades ni probabilidades. Son candidatos estadísticos, no garantías."
     ])
