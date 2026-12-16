@@ -414,9 +414,16 @@ def fetch_daily_matchup_analysis(api_key, player1_name, player2_name, max_recent
                         if isinstance(n, (int, float)) and isinstance(d, (int, float)) and d > 0:
                             return round(100 * n / d, 1)
                         return None
-                    recent_stats["firstServePercentage"] = ratio_pct("firstServe", "firstServeOf")
-                    recent_stats["winningOnFirstServePercentage"] = ratio_pct("winningOnFirstServe", "winningOnFirstServeOf")
-                    recent_stats["winningOnSecondServePercentage"] = ratio_pct("winningOnSecondServe", "winningOnSecondServeOf")
+                    # Preferir porcentajes ya calculados por el proveedor; calcularlos
+                    # desde los totales solo cuando el porcentaje no venga informado.
+                    for pct_key, numerator, denominator in (
+                        ("firstServePercentage", "firstServe", "firstServeOf"),
+                        ("winningOnFirstServePercentage", "winningOnFirstServe", "winningOnFirstServeOf"),
+                        ("winningOnSecondServePercentage", "winningOnSecondServe", "winningOnSecondServeOf"),
+                    ):
+                        calculated = ratio_pct(numerator, denominator)
+                        if not isinstance(recent_stats.get(pct_key), (int, float)) and calculated is not None:
+                            recent_stats[pct_key] = calculated
             output["players"][side] = {
                 "identity": player, "profile": profile, "recent": recent,
                 "recent_stats": recent_stats if isinstance(recent_stats, dict) else {},
