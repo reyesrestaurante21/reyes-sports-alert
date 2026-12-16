@@ -299,3 +299,112 @@ def fetch_recent_player_matches(api_key, players, max_players=12):
             print(f"Recent matches skipped for {name}: {type(exc).__name__}")
             continue
     return result, f"{calls} consultas de forma reciente"
+
+
+def fetch_live_match_analysis(api_key, player1_name, player2_name, max_recent=5):
+    """Resolve both players safely, then fetch recent results, serve stats and H2H for a live alert."""
+    if not api_key:
+        return {}, "RapidAPI no configurada"
+    headers = {"X-RapidAPI-Key": api_key, "X-RapidAPI-Host": HOST}
+
+    def search_player(name):
+        response = requests.get(
+            f"{BASE_URL}/tennis/v2/search", headers=headers,
+            params={"search": name}, timeout=TIMEOUT
+        )
+        if response.status_code in (403, 404, 429):
+            return None
+        response.raise_for_status()
+        payload = response.json()
+        buckets = payload.get("data", []) if isinstance(payload, dict) else []
+        candidates = []
+        for bucket in buckets if isinstance(buckets, list) else []:
+            if not isinstance(bucket, dict):
+                continue
+            category = str(bucket.get("category") or "")
+            if category not in ("player_atp", "player_wta"):
+                continue
+            for player in bucket.get("result", []) or []:
+                if not isinstance(player, dict) or player.get("id") is None:
+                    continue
+                if _norm_name(player.get("name")) == _norm_name(name):
+                    candidates.append({
+                        "id": player.get("id"),
+                        "name": player.get("name"),
+                        "tour": "atp" if category == "player_atp" else "wta",
+                    })
+        # Ambiguous cross-tour or same-name results are not guessed.
+        unique = {(str(p["id"]), p["tour"]): p for p in candidates}
+        return list(unique.values())[0] if len(unique) == 1 else None
+
+    try:
+        p1 = search_player(player1_name)
+        p2 = search_player(player2_name)
+        if not p1 or not p2 or p1["tour"] != p2["tour"]:
+            return {}, "no se pudo resolver de forma inequívoca a ambos jugadores"
+        tour = p1["tour"]
+        result = {"player1": p1, "player2": p2, "recent": {}, "h2h": []}
+
+        for side, player in (("player1", p1), ("player2", p2)):
+            url = f"{BASE_URL}/tennis/v2/{tour}/player/past-matches/{player['id']}"
+            response = requests.get(
+                url, headers=headers,
+                params={"pageSize": max_recent, "pageNo": 1,
+                        "include": "round,tournament.court,tournament.rank,stat"},
+                timeout=TIMEOUT,
+            )
+            if response.status_code in (403, 404, 429):
+                continue
+            response.raise_for_status()
+            payload = response.json()
+            matches = payload.get("data", []) if isinstance(payload, dict) else []
+            cleaned = []
+            for match in matches[:max_recent] if isinstance(matches, list) else []:
+                if not isinstance(match, dict):
+                    continue
+                a, b = match.get("player1") or {}, match.get("player2") or {}
+                aid, bid = a.get("id"), b.get("id")
+                winner_id = match.get("match_winner")
+                if winner_id is None:
+                    winner_id = aid  # Matchstat archived results list the winner as player1.
+                if str(player["id"]) == str(aid):
+                    opponent, won = b.get("name"), str(winner_id) == str(player["id"])
+                elif str(player["id"]) == str(bid):
+                    opponent, won = a.get("name"), str(winner_id) == str(player["id"])
+                else:
+                    continue
+                cleaned.append({
+                    "date": match.get("date"),
+                    "opponent": opponent,
+                    "score": match.get("result") or match.get("score"),
+                    "outcome": "Victoria" if won else "Derrota",
+                    "tournament": (match.get("tournament") or {}).get("name"),
+                    "stats": match.get("stat") or match.get("stats") or {},
+                })
+            result["recent"][side] = cleaned
+
+        h2h_url = f"{BASE_URL}/tennis/v2/{tour}/h2h/matches/{p1['id']}/{p2['id']}"
+        h2h_response = requests.get(
+            h2h_url, headers=headers,
+            params={"includeAll": "true", "pageSize": 50, "include": "round,tournament"},
+            timeout=TIMEOUT,
+        )
+        if h2h_response.status_code not in (403, 404, 429):
+            h2h_response.raise_for_status()
+            h2h_payload = h2h_response.json()
+            h2h_rows = h2h_payload.get("data", []) if isinstance(h2h_payload, dict) else []
+            for match in h2h_rows if isinstance(h2h_rows, list) else []:
+                if not isinstance(match, dict):
+                    continue
+                a, b = match.get("player1") or {}, match.get("player2") or {}
+                if a.get("id") is not None and b.get("id") is not None:
+                    result["h2h"].append({
+                        "date": match.get("date"),
+                        "winner": a.get("name"),
+                        "loser": b.get("name"),
+                        "score": match.get("result"),
+                    })
+        return result, "consulta completada"
+    except (requests.RequestException, ValueError, TypeError, AttributeError) as exc:
+        print(f"Live match enrichment skipped: {type(exc).__name__}")
+        return {}, f"error de consulta: {type(exc).__name__}"
