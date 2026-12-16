@@ -39,7 +39,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Validate Python syntax
-        run: python -m py_compile daily_reports.py bot.py tennis_cache.py tennis_enrichment.py cito_enrichment.py sportstats_enrichment.py
+        run: python -m py_compile daily_reports.py bot.py tennis_cache.py tennis_enrichment.py cito_enrichment.py sportstats_enrichment.py aces_enrichment.py
 
       - name: Send daily tennis report
         run: python daily_reports.py
@@ -62,4 +62,5 @@ jobs:
           path: |
             .cache/tennis_player_profiles.json
             .cache/cito_player_data.json
+            .cache/acesapi_cache.json
           key: tennis-player-cache-${{ github.run_id }}
