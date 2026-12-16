@@ -308,15 +308,26 @@ def fetch_daily_matchup_analysis(api_key, player1_name, player2_name, max_recent
         return {}, "RapidAPI no configurada"
     headers = {"X-RapidAPI-Key": api_key, "X-RapidAPI-Host": HOST}
 
+    last_issue = {"value": None}
+
     def request_json(url, params=None):
-        response = requests.get(url, headers=headers, params=params or {}, timeout=TIMEOUT)
-        if response.status_code in (403, 404, 429):
-            return None
-        response.raise_for_status()
-        payload = response.json()
-        return payload if isinstance(payload, (dict, list)) else None
+        try:
+            response = requests.get(url, headers=headers, params=params or {}, timeout=TIMEOUT)
+            if response.status_code in (401, 403, 404, 429):
+                last_issue["value"] = f"HTTP_{response.status_code}"
+                return None
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, (dict, list)):
+                last_issue["value"] = "respuesta_JSON_invalida"
+                return None
+            return payload
+        except requests.RequestException as exc:
+            last_issue["value"] = f"red_{type(exc).__name__}"
+            raise
 
     def resolve(name):
+        last_issue["value"] = None
         payload = request_json(f"{BASE_URL}/tennis/v2/search", {"search": name})
         if not isinstance(payload, dict):
             return None
@@ -344,9 +355,14 @@ def fetch_daily_matchup_analysis(api_key, player1_name, player2_name, max_recent
         return list(unique.values())[0] if len(unique) == 1 else None
 
     try:
-        p1, p2 = resolve(player1_name), resolve(player2_name)
-        if not p1 or not p2 or p1["tour"] != p2["tour"]:
-            return {}, "jugadores no identificados de forma inequívoca"
+        p1 = resolve(player1_name)
+        if not p1:
+            return {}, f"búsqueda jugador 1 sin coincidencia inequívoca ({last_issue['value'] or 'sin_resultado'})"
+        p2 = resolve(player2_name)
+        if not p2:
+            return {}, f"búsqueda jugador 2 sin coincidencia inequívoca ({last_issue['value'] or 'sin_resultado'})"
+        if p1["tour"] != p2["tour"]:
+            return {}, "jugadores pertenecen a circuitos distintos"
         tour = p1["tour"]
         output = {"players": {}, "h2h": [], "h2h_checked": False}
 
@@ -357,7 +373,7 @@ def fetch_daily_matchup_analysis(api_key, player1_name, player2_name, max_recent
             )
             profile = profile_payload.get("data") if isinstance(profile_payload, dict) else None
             if not isinstance(profile, dict):
-                return {}, "perfil biográfico incompleto"
+                return {}, f"perfil biográfico sin datos ({last_issue['value'] or 'respuesta_sin_data'})"
             player["profile"] = profile
 
             past_payload = request_json(
@@ -367,7 +383,9 @@ def fetch_daily_matchup_analysis(api_key, player1_name, player2_name, max_recent
             )
             past_rows = past_payload.get("data", []) if isinstance(past_payload, dict) else []
             if not isinstance(past_rows, list):
-                past_rows = []
+                return {}, f"historial con formato inesperado ({last_issue['value'] or 'sin_data_lista'})"
+            if not past_rows:
+                return {}, "historial vacío para jugador identificado"
             recent = []
             for match in past_rows[:max_recent]:
                 if not isinstance(match, dict):
