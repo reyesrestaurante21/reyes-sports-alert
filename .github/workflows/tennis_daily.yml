@@ -27,7 +27,9 @@ jobs:
       - name: Restore shared tennis player cache
         uses: actions/cache/restore@v4
         with:
-          path: .cache/tennis_player_profiles.json
+          path: |
+            .cache/tennis_player_profiles.json
+            .cache/cito_player_data.json
           key: tennis-player-cache-${{ github.run_id }}
           restore-keys: |
             tennis-player-cache-
