@@ -223,3 +223,79 @@ def find_enrichment(enriched, player1, player2):
             stats["player1Stats"], stats["player2Stats"] = stats.get("player2Stats"), stats.get("player1Stats")
             result["h2h_stats"] = stats
     return result
+
+
+def fetch_recent_player_matches(api_key, players, max_players=12):
+    """Fetch up to five completed matches per player, including match stats when supplied."""
+    if not api_key:
+        return {}, "RapidAPI no configurada"
+    headers = {"X-RapidAPI-Key": api_key, "X-RapidAPI-Host": HOST}
+    result = {}
+    calls = 0
+    for player in players:
+        if calls >= max_players:
+            break
+        if not isinstance(player, dict):
+            continue
+        player_id = player.get("id")
+        tour = str(player.get("tour") or "").lower()
+        name = str(player.get("name") or "").strip()
+        if not player_id or tour not in ("atp", "wta") or not name:
+            continue
+        key = _norm_name(name)
+        if not key or key in result:
+            continue
+        url = f"{BASE_URL}/tennis/v2/{tour}/player/past-matches/{player_id}"
+        try:
+            response = requests.get(
+                url, headers=headers,
+                params={"pageSize": 5, "pageNo": 1, "include": "round,tournament.court,tournament.rank,stat"},
+                timeout=TIMEOUT,
+            )
+            calls += 1
+            if response.status_code in (403, 404, 429):
+                continue
+            response.raise_for_status()
+            payload = response.json()
+            matches = payload.get("data", []) if isinstance(payload, dict) else []
+            if not isinstance(matches, list):
+                continue
+            cleaned = []
+            for match in matches[:5]:
+                if not isinstance(match, dict):
+                    continue
+                p1 = match.get("player1") or {}
+                p2 = match.get("player2") or {}
+                p1_name = p1.get("name") if isinstance(p1, dict) else None
+                p2_name = p2.get("name") if isinstance(p2, dict) else None
+                p1_id = p1.get("id") if isinstance(p1, dict) else None
+                p2_id = p2.get("id") if isinstance(p2, dict) else None
+                winner_id = match.get("match_winner") or match.get("winnerId")
+                if winner_id is None:
+                    winner_id = p1_id
+                if str(p1_id) == str(player_id):
+                    opponent = p2_name
+                    won = str(winner_id) == str(player_id)
+                elif str(p2_id) == str(player_id):
+                    opponent = p1_name
+                    won = str(winner_id) == str(player_id)
+                else:
+                    # Do not infer the player's identity from a partial name.
+                    continue
+                tournament = match.get("tournament") or {}
+                round_info = match.get("round") or {}
+                stat = match.get("stat") or match.get("stats") or {}
+                cleaned.append({
+                    "date": match.get("date"),
+                    "opponent": opponent,
+                    "score": match.get("result") or match.get("score"),
+                    "outcome": "Victoria" if won else "Derrota",
+                    "tournament": tournament.get("name") if isinstance(tournament, dict) else None,
+                    "round": round_info.get("name") if isinstance(round_info, dict) else None,
+                    "stats": stat if isinstance(stat, dict) else {},
+                })
+            result[key] = cleaned
+        except (requests.RequestException, ValueError, TypeError, AttributeError) as exc:
+            print(f"Recent matches skipped for {name}: {type(exc).__name__}")
+            continue
+    return result, f"{calls} consultas de forma reciente"
