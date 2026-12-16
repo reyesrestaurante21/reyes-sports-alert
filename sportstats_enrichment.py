@@ -33,6 +33,17 @@ def fetch_sportstats_matches(api_key, target_date):
     if not api_key:
         return [], "SportStatsAPI no configurada"
 
+    # Diagnose invalid header characters without ever logging the credential.
+    try:
+        api_key.encode("ascii")
+    except UnicodeEncodeError as exc:
+        codepoint = ord(exc.object[exc.start]) if exc.start < len(exc.object) else 0
+        return [], (
+            "SPORTSTATSAPI_KEY contiene un carácter no ASCII "
+            f"(posición {exc.start}, código U+{codepoint:04X}); "
+            "vuelve a copiar la clave completa, sin espacios ni puntos suspensivos"
+        )
+
     stage = "solicitud HTTP"
     response = None
     try:
@@ -99,6 +110,12 @@ def fetch_sportstats_matches(api_key, target_date):
     except requests.RequestException as exc:
         status_code = f" (HTTP {response.status_code})" if response is not None else ""
         return [], f"error de red{status_code} ({type(exc).__name__})"
+    except UnicodeEncodeError as exc:
+        codepoint = ord(exc.object[exc.start]) if exc.start < len(exc.object) else 0
+        return [], (
+            f"error de codificación en {stage} "
+            f"(encoding={exc.encoding}, posición={exc.start}, U+{codepoint:04X})"
+        )
     except (ValueError, TypeError, AttributeError, KeyError) as exc:
         return [], f"error en {stage} ({type(exc).__name__})"
 
