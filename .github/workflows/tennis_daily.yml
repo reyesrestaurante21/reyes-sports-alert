@@ -36,7 +36,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Validate Python syntax
-        run: python -m py_compile daily_reports.py bot.py tennis_cache.py tennis_enrichment.py cito_enrichment.py
+        run: python -m py_compile daily_reports.py bot.py tennis_cache.py tennis_enrichment.py cito_enrichment.py sportstats_enrichment.py
 
       - name: Send daily tennis report
         run: python daily_reports.py
@@ -47,6 +47,7 @@ jobs:
           LIVE_TENNIS_API_KEY: ${{ secrets.LIVE_TENNIS_API_KEY }}
           TENNIS_RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           CITOAPI_KEY: ${{ secrets.CITOAPI_KEY }}
+          SPORTSTATSAPI_KEY: ${{ secrets.SPORTSTATSAPI_KEY }}
           # Máximo 5 perfiles nuevos por revisión; 15 al día como tope.
           TENNIS_PROFILE_RUN_LIMIT: 5
 
