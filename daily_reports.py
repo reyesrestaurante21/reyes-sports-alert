@@ -110,7 +110,7 @@ def tennis_report_fallback():
     """Cito-only evidence report. One matchup per daily cache window; no invented stats."""
     from cito_enrichment import (
         fetch_cito_player, fetch_cito_player_form, fetch_cito_player_stats,
-        fetch_cito_h2h, save_cito_cache,
+        fetch_cito_h2h, save_cito_cache, MONTHLY_CALL_LIMIT, DAILY_CALL_LIMIT,
     )
     today = datetime.now(ECUADOR).date()
     api_key = os.getenv("CITOAPI_KEY")
