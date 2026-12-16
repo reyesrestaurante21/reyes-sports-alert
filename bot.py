@@ -559,6 +559,11 @@ def revisar_alertas():
 # INICIO
 
 def main():
+    if os.getenv("DISABLE_LIVE_TENNIS", "true").lower() in ("1", "true", "yes", "on"):
+        print("Live Tennis está temporalmente desactivada; no se consultan endpoints ni se consumen créditos.")
+        print("Las alertas de puntos en vivo quedan pausadas: Cito y SportStatsAPI FREE no entregan el detalle punto a punto necesario para detectar break points.")
+        return
+
     if not TOKEN:
         raise RuntimeError("Falta TELEGRAM_TOKEN")
 
