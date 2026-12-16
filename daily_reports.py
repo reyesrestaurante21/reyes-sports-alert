@@ -155,7 +155,9 @@ def tennis_report_fallback():
                 "start": parse_time(item.get("start_at")),
             })
 
+    source_order = {"RapidAPI": 0, "Cito": 1, "SportStatsAPI": 2}
     candidates.sort(key=lambda x: (
+        source_order.get(x["source"], 99),
         x["start"] is None,
         x["start"] or datetime.max.replace(tzinfo=ECUADOR)
     ))
@@ -203,12 +205,20 @@ def tennis_report_fallback():
             lines.append(f"Balance registrado: {wins} victorias / {losses} derrotas.")
         return wins + losses
 
+    last_source = None
     for item in candidates:
         p1, p2, source = item["p1"], item["p2"], item["source"]
         if analysed.get(source, 0) >= 2:
             continue
+        if source != last_source:
+            lines.extend([
+                "",
+                "━━━━━━━━━━━━━━━━",
+                f"📡 {source.upper()} — PARTIDOS Y DATOS DE SU PROPIA API",
+            ])
+            last_source = source
         start = item.get("start")
-        lines.extend(["━━━━━━━━━━━━━━━━", f"⚔️ {p1} vs {p2}"])
+        lines.append(f"⚔️ {p1} vs {p2}")
         if start and hasattr(start, "strftime"):
             lines.append(f"🕒 {start.strftime('%H:%M')} | Hora Ecuador")
         if item.get("tournament"):
