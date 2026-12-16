@@ -173,8 +173,12 @@ def tennis_report():
         if first_won: serve.append(f"Puntos ganados con 1.º: {first_won}")
         if second_won: serve.append(f"Puntos ganados con 2.º: {second_won}")
         if return_won: serve.append(f"Puntos ganados al resto: {return_won}")
-        if number(stats.get("aces")): serve.append(f"Aces: {stats['aces'] / sample:.1f}/partido ({int(stats['aces'])} en {int(sample)})")
-        if number(stats.get("doubleFaults")): serve.append(f"Dobles faltas: {stats['doubleFaults'] / sample:.1f}/partido ({int(stats['doubleFaults'])} en {int(sample)})")
+        aces_rows = [m.get("aces") for m in recent if number(m.get("aces"))]
+        df_rows = [m.get("double_faults") for m in recent if number(m.get("double_faults"))]
+        if aces_rows:
+            serve.append(f"Aces: {sum(aces_rows) / len(aces_rows):.1f}/partido ({len(aces_rows)} partidos con dato)")
+        if df_rows:
+            serve.append(f"Dobles faltas: {sum(df_rows) / len(df_rows):.1f}/partido ({len(df_rows)} partidos con dato)")
         if len(serve) < 3:
             return None
 
