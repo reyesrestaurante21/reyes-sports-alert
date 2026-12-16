@@ -115,243 +115,283 @@ def tennis_report():
         upcoming.append((start_time, item, p1, p2))
     upcoming.sort(key=lambda x: x[0])
 
-    from tennis_enrichment import fetch_daily_matchup_analysis
-
     def number(value):
         return isinstance(value, (int, float)) and not isinstance(value, bool)
 
-    def age_from_birthday(value):
-        try:
-            born = datetime.fromisoformat(str(value).replace("Z", "+00:00")).date()
-            today_local = datetime.now(ECUADOR).date()
-            return today_local.year - born.year - ((today_local.month, today_local.day) < (born.month, born.day))
-        except (TypeError, ValueError):
+    def player_id(item, side):
+        nested = item.get("player1" if side == "p1" else "player2") or {}
+        direct = item.get("player1_id" if side == "p1" else "player2_id")
+        if direct is not None:
+            return direct
+        if isinstance(nested, dict):
+            return nested.get("id")
+        return None
+
+    def rank_of(profile):
+        if not isinstance(profile, dict):
             return None
+        value = profile.get("ranking") or profile.get("currentRank")
+        return value if number(value) and value > 0 else None
 
-    def pct(stats, key):
-        value = stats.get(key)
-        return f"{value:.1f}%" if number(value) else None
+    def profile_line(profile):
+        if not isinstance(profile, dict):
+            return []
+        parts = []
+        rank = rank_of(profile)
+        if rank:
+            parts.append(f"#{int(rank)}")
+        country = profile.get("country") or profile.get("countryAcr")
+        if isinstance(country, dict):
+            country = country.get("acronym") or country.get("name")
+        if country:
+            parts.append(str(country))
+        hand = profile.get("hand") or (profile.get("information") or {}).get("plays")
+        if hand in ("R", "right"):
+            parts.append("diestro")
+        elif hand in ("L", "left"):
+            parts.append("zurdo")
+        return parts
 
-    def player_block(name, player):
+    # Live Tennis es la base del universo de partidos y de los rankings.
+    # Se revisan cruces repartidos por toda la jornada, aprovechando la caché
+    # y el presupuesto FREE de perfiles (máximo 65 perfiles nuevos al día).
+    if len(upcoming) <= 32:
+        profile_candidates = upcoming
+    else:
+        indexes = sorted({round(i * (len(upcoming) - 1) / 31) for i in range(32)})
+        profile_candidates = [upcoming[i] for i in indexes]
+
+    live_profiles = {}
+    profile_calls = 0
+    for _, item, p1name, p2name in profile_candidates:
+        for side, name in (("p1", p1name), ("p2", p2name)):
+            pid = player_id(item, side)
+            if pid is None:
+                continue
+            cache_key = str(pid)
+            if cache_key not in live_profiles:
+                profile, cache_status = get_cached_profile(
+                    pid, TENNIS_KEY, TENNIS_BASE, TIMEOUT
+                )
+                if isinstance(profile, dict):
+                    live_profiles[cache_key] = profile
+                if cache_status == "actualizado":
+                    profile_calls += 1
+
+    # Primero se detectan los no favoritos con Live Tennis. RapidAPI/Matchstat
+    # profundiza solo los cruces con una diferencia de ranking verificable.
+    ranked_matchups = []
+    for start_time, item, p1name, p2name in profile_candidates:
+        p1_profile = live_profiles.get(str(player_id(item, "p1")))
+        p2_profile = live_profiles.get(str(player_id(item, "p2")))
+        r1, r2 = rank_of(p1_profile), rank_of(p2_profile)
+        if r1 is None or r2 is None or r1 == r2:
+            continue
+        if r1 > r2:
+            underdog_side, underdog_name, underdog_rank = "p1", p1name, r1
+            favorite_name, favorite_rank = p2name, r2
+        else:
+            underdog_side, underdog_name, underdog_rank = "p2", p2name, r2
+            favorite_name, favorite_rank = p1name, r1
+        difference = abs(r1 - r2)
+        if difference < 25:
+            continue
+        ranked_matchups.append({
+            "start": start_time, "item": item, "p1": p1name, "p2": p2name,
+            "underdog_side": underdog_side, "underdog": underdog_name,
+            "underdog_rank": underdog_rank, "favorite": favorite_name,
+            "favorite_rank": favorite_rank, "difference": difference,
+            "p1_live": p1_profile, "p2_live": p2_profile,
+        })
+
+    # Evita gastar RapidAPI en partidos al azar: prioriza diferencias reales
+    # de ranking, pero mantiene diversidad en los torneos/horarios.
+    ranked_matchups.sort(key=lambda x: (x["difference"], -x["underdog_rank"]), reverse=True)
+    deep_candidates = ranked_matchups[:6]
+
+    from tennis_enrichment import fetch_daily_matchup_analysis
+    deep_data = {}
+    rapid_status = {}
+    for match in deep_candidates:
+        data, status = fetch_daily_matchup_analysis(
+            os.getenv("TENNIS_RAPIDAPI_KEY"),
+            match["p1"], match["p2"], max_recent=5
+        )
+        key = tuple(sorted((match["p1"].casefold(), match["p2"].casefold())))
+        if isinstance(data, dict) and data:
+            deep_data[key] = data
+        rapid_status[key] = status
+
+    def player_metrics(player):
         if not isinstance(player, dict):
             return None
-        profile = player.get("profile") or {}
-        info = profile.get("information") or {}
-        age = age_from_birthday(profile.get("birthday"))
         recent = player.get("recent") or []
         stats = player.get("recent_stats") or {}
-        rank = profile.get("currentRank") or profile.get("ranking")
-        if not number(rank) or rank <= 0:
-            rank = None
-        country_obj = profile.get("country") or {}
-        country = profile.get("countryAcr") or (country_obj.get("acronym") if isinstance(country_obj, dict) else None)
-        hand = info.get("plays") or profile.get("plays") or profile.get("hand")
-        height = info.get("height") or profile.get("height")
-        try:
-            height_value = float(str(height).replace(",", ".")) if height is not None else None
-        except (TypeError, ValueError):
-            height_value = None
-        birthday = profile.get("birthday")
-        status = profile.get("playerStatus") or profile.get("status")
-        physical_signals = []
+        wins = sum(1 for m in recent if m.get("outcome") == "V")
+        losses = sum(1 for m in recent if m.get("outcome") == "D")
+        surfaces = [m for m in recent if m.get("surface") and
+                    str(m.get("surface")).casefold() == str(current_surface).casefold()]
+        surface_wins = sum(1 for m in surfaces if m.get("outcome") == "V")
+        surface_losses = sum(1 for m in surfaces if m.get("outcome") == "D")
+        serve_keys = (
+            "winningOnFirstServePercentage",
+            "winningOnSecondServePercentage",
+            "returnPtsWinPercentage",
+            "firstServePercentage",
+        )
+        serve = [stats[k] for k in serve_keys if number(stats.get(k))]
+        physical_flags = []
         for m in recent:
             result_type = str(m.get("result_type") or "").lower()
             score = str(m.get("score") or "").lower()
-            if result_type in ("retired", "walkover", "default") or any(x in score for x in ("ret.", "w/o", "walkover")):
-                physical_signals.append(f"{m.get('date') or 'fecha no indicada'}: {result_type or score}")
-
-        profile_lines = []
-        if age is not None: profile_lines.append(f"Edad: {age} años")
-        if birthday: profile_lines.append(f"Nacimiento: {str(birthday)[:10]}")
-        if rank: profile_lines.append(f"Ranking: #{int(rank)}")
-        if country: profile_lines.append(f"País: {country}")
-        if hand:
-            hand_text = {"R": "Diestro", "L": "Zurdo", "right": "Diestro", "left": "Zurdo"}.get(str(hand).lower(), str(hand))
-            profile_lines.append(f"Mano: {hand_text}")
-        if height_value is not None and height_value > 0: profile_lines.append(f"Altura: {height_value:g} cm")
-        if status: profile_lines.append(f"Estado registrado: {status}")
-
-        serve = []
-        stat_labels = (
-            ("firstServePercentage", "Primer saque dentro"),
-            ("winningOnFirstServePercentage", "Puntos ganados con 1.º saque"),
-            ("winningOnSecondServePercentage", "Puntos ganados con 2.º saque"),
-            ("returnPtsWinPercentage", "Puntos ganados al resto"),
-            ("breakPointsSavedPercentage", "Break points salvados"),
-            ("breakPointsConvertedPercentage", "Break points convertidos"),
-            ("serviceGamesWonPercentage", "Juegos de saque ganados"),
-            ("returnGamesWonPercentage", "Juegos de devolución ganados"),
-        )
-        for key, label in stat_labels:
-            value = stats.get(key)
-            if number(value):
-                serve.append(f"{label}: {value:.1f}%")
-        for key, label in (("aces", "Aces"), ("doubleFaults", "Dobles faltas"),
-                           ("servicePointsWon", "Puntos de servicio ganados"),
-                           ("returnPointsWon", "Puntos de devolución ganados")):
-            value = stats.get(key)
-            if number(value):
-                serve.append(f"{label}: {value}")
-        for key, label in (("aces", "Aces"), ("double_faults", "Dobles faltas")):
-            values = [m.get(key) for m in recent if number(m.get(key))]
-            if values:
-                serve.append(f"{label} en últimos partidos: {sum(values)} en {len(values)} partidos")
-
-        wins = sum(1 for m in recent if m.get("outcome") == "V")
-        losses = sum(1 for m in recent if m.get("outcome") == "D")
-        match_lines = []
-        for m in recent:
-            details = [m.get("date"), "Victoria" if m.get("outcome") == "V" else "Derrota" if m.get("outcome") == "D" else None,
-                       f"vs {m.get('opponent')}" if m.get("opponent") else None,
-                       m.get("score"), m.get("tournament"), m.get("surface"), m.get("round")]
-            detail = " | ".join(str(x) for x in details if x)
-            if detail: match_lines.append(detail)
+            if result_type in ("retired", "walkover", "default") or any(
+                token in score for token in ("ret.", "w/o", "walkover")
+            ):
+                physical_flags.append(result_type or score)
         return {
-            "name": name, "age": age, "rank": rank, "wins": wins, "losses": losses,
-            "profile": profile_lines, "serve": serve, "matches": match_lines,
-            "physical_signals": physical_signals, "stats": stats,
-            "recent_count": len(recent),
+            "recent": recent, "wins": wins, "losses": losses,
+            "form_rate": wins / len(recent) if recent else None,
+            "surface_count": len(surfaces),
+            "surface_rate": surface_wins / len(surfaces) if surfaces else None,
+            "surface_wins": surface_wins, "surface_losses": surface_losses,
+            "serve": serve, "serve_avg": sum(serve) / len(serve) if serve else None,
+            "stats": stats, "physical_flags": physical_flags,
         }
 
-    def live_profile_block(name, fixture, side):
-        nested = fixture.get("player1" if side == "p1" else "player2") or {}
-        player_id = fixture.get("player1_id" if side == "p1" else "player2_id")
-        if not player_id and isinstance(nested, dict):
-            player_id = nested.get("id")
-        if not player_id:
-            return None
-        profile, _ = get_cached_profile(player_id, TENNIS_KEY, TENNIS_BASE, TIMEOUT)
-        if not isinstance(profile, dict):
-            return None
-        parts = []
-        rank = profile.get("ranking")
-        if number(rank) and rank > 0: parts.append(f"Ranking: #{int(rank)}")
-        country = profile.get("country")
-        if country: parts.append(f"País: {country}")
-        hand = profile.get("hand")
-        if hand in ("R", "L"): parts.append("Mano: " + ("Diestro" if hand == "R" else "Zurdo"))
-        height = profile.get("height_cm")
-        if number(height) and height > 0: parts.append(f"Altura: {height:g} cm")
-        return parts
-    def h2h_block(data, p1name, p2name):
-        if not data.get("h2h_checked"):
-            return ["H2H: consulta no confirmada."]
-        h2h = data.get("h2h") or []
-        if not h2h:
-            return ["H2H: sin enfrentamientos previos registrados."]
-        wins1 = sum(1 for m in h2h if m.get("winner") == (data["players"]["p1"]["identity"].get("name")))
-        wins2 = sum(1 for m in h2h if m.get("winner") == (data["players"]["p2"]["identity"].get("name")))
-        lines = [f"H2H: {len(h2h)} enfrentamientos | {p1name}: {wins1} - {p2name}: {wins2}"]
-        for m in h2h[:5]:
-            lines.append(f"  • {m.get('date')}: {m.get('winner')} ganó a {m.get('loser')} ({m.get('score') or 'marcador no publicado'})")
-        return lines
-
-    lines = [
-        "🎾 REYES SPORALERT — INFORME ESTADÍSTICO",
-        f"📅 {today.isoformat()} | Hora de Ecuador",
-        f"Calendario consultado: {len(upcoming)} partidos.",
-        "Filtro estricto: solo se publican cruces con edad, cinco resultados recientes y métricas de saque verificables para ambos jugadores.",
-        ""
-    ]
-
-    published = 0
-    inspected = 0
-    rejected = {"sin_datos_rapidapi": 0}
-    api_failures = {}
-    # Se muestran TODOS los partidos del calendario. Para cuidar la cuota gratuita,
-    # el análisis profundo RapidAPI se distribuye entre un máximo de ocho cruces.
-    if len(upcoming) <= 8:
-        deep_candidates = upcoming
-    else:
-        indexes = sorted({round(i * (len(upcoming) - 1) / 7) for i in range(8)})
-        deep_candidates = [upcoming[i] for i in indexes]
-    deep_keys = {
-        tuple(sorted((str(pair[2]).casefold(), str(pair[3]).casefold())))
-        for pair in deep_candidates
-    }
-    deep_data = {}
-    for _, item, p1name, p2name in deep_candidates:
-        inspected += 1
-        data, status = fetch_daily_matchup_analysis(
-            os.getenv("TENNIS_RAPIDAPI_KEY"), p1name, p2name, max_recent=5
-        )
-        key = tuple(sorted((str(p1name).casefold(), str(p2name).casefold())))
-        if data:
-            deep_data[key] = data
-        else:
-            reason = str(status or "causa_no_informada")
-            api_failures[reason] = api_failures.get(reason, 0) + 1
-
-    lines = [
-        "🎾 REYES SPORALERT — CARTILLA DE PARTIDOS",
-        f"📅 {today.isoformat()} | Hora de Ecuador",
-        f"Partidos programados: {len(upcoming)}",
-        "Cada ficha incluye los datos que el proveedor devuelve; los campos ausentes se omiten.",
-        ""
-    ]
-    for start_time, item, p1name, p2name in upcoming:
-        lines.append("━━━━━━━━━━━━━━━━")
-        lines.append(f"🕒 {start_time.strftime('%H:%M')} — {p1name} vs {p2name}")
-        context = [item.get("tournament"), item.get("tour"), item.get("surface"),
-                   item.get("round_label") or item.get("round")]
-        context = [str(x) for x in context if x]
-        if context:
-            lines.append("🏆 " + " | ".join(context))
-
-        key = tuple(sorted((str(p1name).casefold(), str(p2name).casefold())))
+    picks = []
+    for match in deep_candidates:
+        key = tuple(sorted((match["p1"].casefold(), match["p2"].casefold())))
         data = deep_data.get(key) or {}
         players = data.get("players") or {}
-        for side, name in (("p1", p1name), ("p2", p2name)):
-            player = players.get(side)
-            block = player_block(name, player) if player else None
-            if block:
-                lines.append(f"\n👤 {name}")
-                if block["profile"]:
-                    lines.append("📋 " + " | ".join(block["profile"]))
-                if block["recent_count"]:
-                    lines.append(f"🎾 Últimos {block['recent_count']} partidos: {block['wins']} victorias / {block['losses']} derrotas")
-                    lines.append("📚 Resultados recientes:")
-                    lines.extend("  • " + match for match in block["matches"])
-                if block["serve"]:
-                    lines.append("🎾 Estadísticas de saque y devolución:")
-                    lines.extend("  • " + stat for stat in block["serve"])
-                if block["physical_signals"]:
-                    lines.append("⚠️ Retiros/abandonos documentados:")
-                    lines.extend("  • " + signal for signal in block["physical_signals"])
-            else:
-                live_parts = live_profile_block(name, item, side)
-                if live_parts:
-                    lines.append(f"\n👤 {name}")
-                    lines.append("📋 " + " | ".join(live_parts))
+        p1 = players.get("p1")
+        p2 = players.get("p2")
+        if not p1 or not p2:
+            continue
+        m1, m2 = player_metrics(p1), player_metrics(p2)
+        if not m1 or not m2:
+            continue
+        underdog_side = match["underdog_side"]
+        underdog_data = m1 if underdog_side == "p1" else m2
+        favorite_data = m2 if underdog_side == "p1" else m1
 
+        # No se recomienda una sorpresa solo por tener una cuota/ranking alto:
+        # se exige forma reciente comparable y al menos una señal adicional.
+        if len(underdog_data["recent"]) < 3 or len(favorite_data["recent"]) < 3:
+            continue
+        factors, weights = [], []
+        if underdog_data["form_rate"] is not None and favorite_data["form_rate"] is not None:
+            factors.append(underdog_data["form_rate"] - favorite_data["form_rate"])
+            weights.append(0.40)
+        if underdog_data["serve_avg"] is not None and favorite_data["serve_avg"] is not None:
+            factors.append((underdog_data["serve_avg"] - favorite_data["serve_avg"]) / 100)
+            weights.append(0.30)
+        if underdog_data["surface_rate"] is not None and favorite_data["surface_rate"] is not None:
+            factors.append(underdog_data["surface_rate"] - favorite_data["surface_rate"])
+            weights.append(0.20)
         h2h = data.get("h2h") or []
         if h2h:
-            wins1 = sum(1 for m in h2h if m.get("winner") == p1name)
-            wins2 = sum(1 for m in h2h if m.get("winner") == p2name)
-            lines.append(f"\n🤝 H2H: {len(h2h)} enfrentamientos | {p1name}: {wins1} - {p2name}: {wins2}")
-            for match in h2h[:10]:
-                detail = [match.get("date"), match.get("winner"), "venció a", match.get("loser"),
-                          match.get("score"), match.get("tournament"), match.get("round")]
-                lines.append("  • " + " | ".join(str(x) for x in detail if x))
-        odds = item.get("odds") or item.get("pre_match_odds") or {}
-        if isinstance(odds, dict):
-            odds_parts = []
-            for label, keys in (("Cuota jugador 1", ("player1", "odds1", "home")),
-                                ("Cuota jugador 2", ("player2", "odds2", "away"))):
-                value = next((odds.get(k) for k in keys if odds.get(k) is not None), None)
-                if value is not None: odds_parts.append(f"{label}: {value}")
-            if odds_parts:
-                lines.append("💹 " + " | ".join(odds_parts))
-        if data.get("h2h_checked") and not h2h:
-            lines.append("🤝 Sin enfrentamientos previos registrados en la consulta.")
-        lines.append("")
+            identity1 = (p1.get("identity") or {}).get("name")
+            identity2 = (p2.get("identity") or {}).get("name")
+            underdog_identity = identity1 if underdog_side == "p1" else identity2
+            fav_identity = identity2 if underdog_side == "p1" else identity1
+            h2h_total = len(h2h)
+            h2h_diff = (
+                sum(1 for row in h2h if row.get("winner") == underdog_identity) -
+                sum(1 for row in h2h if row.get("winner") == fav_identity)
+            ) / h2h_total
+            factors.append(h2h_diff)
+            weights.append(0.10)
+        if not factors:
+            continue
+        total_weight = sum(weights)
+        score = sum(v * w for v, w in zip(factors, weights)) / total_weight
+        if score < -0.03:
+            continue
 
-    published = len(upcoming)
+        # Un abandono documentado reciente es una advertencia, no un diagnóstico.
+        if underdog_data["physical_flags"] and not favorite_data["physical_flags"]:
+            score -= 0.08
+
+        evidence = []
+        evidence.append(
+            f"Forma reciente: {underdog_data['wins']}-{underdog_data['losses']} "
+            f"frente a {favorite_data['wins']}-{favorite_data['losses']}"
+        )
+        if underdog_data["surface_count"] and favorite_data["surface_count"]:
+            evidence.append(
+                f"En {match['item'].get('surface') or 'esta superficie'}: "
+                f"{underdog_data['surface_wins']}-{underdog_data['surface_losses']} "
+                f"frente a {favorite_data['surface_wins']}-{favorite_data['surface_losses']}"
+            )
+        if underdog_data["serve_avg"] is not None and favorite_data["serve_avg"] is not None:
+            evidence.append(
+                f"Media de métricas de saque/devolución: "
+                f"{underdog_data['serve_avg']:.1f}% vs {favorite_data['serve_avg']:.1f}%"
+            )
+        if h2h:
+            evidence.append(f"H2H registrado: {len(h2h)} partidos")
+        if underdog_data["physical_flags"]:
+            evidence.append("Advertencia: retiro/abandono documentado en su historial reciente")
+        live_profile = match["p1_live"] if underdog_side == "p1" else match["p2_live"]
+        fav_profile = match["p2_live"] if underdog_side == "p1" else match["p1_live"]
+        hand_underdog = (live_profile or {}).get("hand")
+        hand_favorite = (fav_profile or {}).get("hand")
+        if hand_underdog in ("R", "L") and hand_favorite in ("R", "L"):
+            evidence.append(
+                "Mano dominante: " +
+                ("zurdo" if hand_underdog == "L" else "diestro") +
+                " vs " + ("zurdo" if hand_favorite == "L" else "diestro")
+            )
+        picks.append({
+            **match, "score": score, "evidence": evidence,
+            "underdog_data": underdog_data, "favorite_data": favorite_data,
+        })
+
+    picks.sort(key=lambda x: x["score"], reverse=True)
+    picks = picks[:5]
+
+    lines = [
+        "🎾 REYES SPORALERT — POSIBLES GANADORES",
+        f"📅 {today.isoformat()} | Hora de Ecuador",
+        f"Partidos programados revisados: {len(upcoming)}",
+        "Selección: posibles sorpresas entre jugadores con ranking inferior.",
+        ""
+    ]
+    if not picks:
+        lines.extend([
+            "⚠️ Hoy no hay selecciones que superen el filtro de evidencia.",
+            "No voy a elegir ganadores solo por ranking: faltan historiales comparables o señales estadísticas suficientes en los cruces revisados."
+        ])
+    else:
+        for index, match in enumerate(picks, 1):
+            item = match["item"]
+            lines.append("━━━━━━━━━━━━━━━━")
+            lines.append(f"🏆 POSIBLE GANADOR {index}: {match['underdog']}")
+            lines.append(
+                f"⚔️ vs {match['favorite']} | {item.get('tournament') or 'Torneo no indicado'}"
+            )
+            lines.append(
+                f"📊 Ranking: #{int(match['underdog_rank'])} vs #{int(match['favorite_rank'])} "
+                f"(diferencia: {match['difference']})"
+            )
+            lines.append(f"🕒 {match['start'].strftime('%H:%M')} | Superficie: {item.get('surface') or 'no indicada'}")
+            lines.append("🔎 Lo que favorece la sorpresa:")
+            lines.extend("• " + value for value in match["evidence"])
+            if match["score"] >= 0.20:
+                reading = "Señal estadística favorable"
+            elif match["score"] >= 0.05:
+                reading = "Señal estadística moderada"
+            else:
+                reading = "Señal ajustada; sorpresa posible, pero frágil"
+            lines.append(f"🧠 Lectura: {reading}.")
+            if match["underdog_data"]["physical_flags"]:
+                lines.append("⚠️ Revisar la advertencia física documentada antes de considerar esta selección.")
+            lines.append("")
+
     lines.extend([
-        f"Partidos publicados: {published} | Cruces revisados en profundidad con RapidAPI: {inspected}.",
-        "Consultas RapidAPI sin datos: " + (" | ".join(f"{key}: {value}" for key, value in api_failures.items()) if api_failures else "ninguna"),
-        "Fuentes: calendario y perfiles Live Tennis FREE; biografía, forma reciente, estadísticas y H2H de RapidAPI cuando están disponibles.",
-        "No se infieren lesiones ni se inventan estadísticas."
+        "Fuentes combinadas: calendario, ranking y perfil FREE de Live Tennis; forma reciente, saque/devolución y H2H de RapidAPI/Matchstat cuando están disponibles.",
+        "La velocidad de saque solo se incluirá si el proveedor entrega una medición verificable; no se estima por altura, mano ni ranking.",
+        "No se inventan estilos de juego, lesiones, velocidades ni probabilidades. Son candidatos estadísticos, no garantías."
     ])
     send_telegram("\n".join(lines))
 
