@@ -235,6 +235,12 @@ def tennis_report():
 
     published = 0
     inspected = 0
+    rejected = {
+        "consulta_sin_datos": 0,
+        "menos_de_5_resultados": 0,
+        "datos_jugador_1_incompletos": 0,
+        "datos_jugador_2_incompletos": 0,
+    }
     # Control de consumo API: toma hasta ocho cruces repartidos durante el día,
     # para no concentrar la muestra únicamente en los primeros horarios.
     if len(upcoming) <= 8:
@@ -247,10 +253,19 @@ def tennis_report():
         data, status = fetch_daily_matchup_analysis(
             os.getenv("TENNIS_RAPIDAPI_KEY"), p1name, p2name, max_recent=5
         )
-        if not data or len((data.get("players") or {}).get("p1", {}).get("recent") or []) < 5:
+        if not data:
+            rejected["consulta_sin_datos"] += 1
             continue
-        p1 = player_block(p1name, data["players"]["p1"])
-        p2 = player_block(p2name, data["players"]["p2"])
+        players = data.get("players") or {}
+        if len(players.get("p1", {}).get("recent") or []) < 5 or len(players.get("p2", {}).get("recent") or []) < 5:
+            rejected["menos_de_5_resultados"] += 1
+            continue
+        p1 = player_block(p1name, players["p1"])
+        p2 = player_block(p2name, players["p2"])
+        if not p1:
+            rejected["datos_jugador_1_incompletos"] += 1
+        if not p2:
+            rejected["datos_jugador_2_incompletos"] += 1
         if not p1 or not p2:
             continue
 
@@ -279,6 +294,7 @@ def tennis_report():
     lines.extend([
         "",
         f"Partidos revisados en profundidad: {inspected} | Análisis completos publicados: {published}.",
+        "Motivos de descarte: " + " | ".join(f"{key}: {value}" for key, value in rejected.items()),
         "Estado físico: solo se reportan estados del proveedor y retiros/abandonos documentados; no se infieren lesiones.",
         "Fuentes: Matchstat/RapidAPI para biografía, forma reciente, estadísticas y H2H. Live Tennis se utiliza para el calendario.",
         "No se inventan valores ni se sustituyen datos ausentes por ceros."
