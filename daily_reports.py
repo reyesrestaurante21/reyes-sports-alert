@@ -213,81 +213,76 @@ def tennis_report_fallback():
         )
         players = (data or {}).get("players") or {}
         p1_data, p2_data = players.get("p1"), players.get("p2")
-        if p1_data or p2_data:
-            for label, player in ((p1, p1_data), (p2, p2_data)):
-                if not player:
-                    lines.append(f"👤 {label}: historial no disponible en RapidAPI.")
-                    continue
-                recent = player.get("recent") or []
-                wins = sum(1 for m in recent if m.get("outcome") == "V")
-                losses = sum(1 for m in recent if m.get("outcome") == "D")
-                lines.append(f"📚 {label}: últimos {len(recent)}/5 partidos — {wins} victorias, {losses} derrotas.")
-                for match in recent[:5]:
-                    detail = " | ".join(str(v) for v in (
-                        match.get("date"), match.get("outcome"),
-                        "vs " + str(match.get("opponent")) if match.get("opponent") else None,
-                        match.get("score"), match.get("surface"),
-                    ) if v)
-                    if detail:
-                        lines.append("• " + detail)
-                stats = player.get("recent_stats") or {}
-                available = []
-                for stat_key, label_text in (
-                    ("firstServePercentage", "primer saque"),
-                    ("winningOnFirstServePercentage", "puntos ganados con primer saque"),
-                    ("winningOnSecondServePercentage", "puntos ganados con segundo saque"),
-                    ("returnPtsWinPercentage", "puntos ganados al resto"),
-                ):
-                    value = stats.get(stat_key)
-                    if isinstance(value, (int, float)):
-                        available.append(f"{label_text}: {value:.1f}%")
-                if available:
-                    lines.append("🎾 " + label + " — " + " | ".join(available))
-        else:
-            lines.append(f"📚 Últimos cinco partidos / estadísticas RapidAPI: no disponibles ({rapid_detail_status}).")
 
         def aces_profile(profile):
             if not isinstance(profile, dict):
                 return {}
             player = profile.get("player") if isinstance(profile.get("player"), dict) else {}
             ranking = profile.get("ranking") if isinstance(profile.get("ranking"), dict) else {}
-            rating = profile.get("rating") if isinstance(profile.get("rating"), dict) else {}
-            out = {}
             rank = ranking.get("rank") or profile.get("rank")
-            if isinstance(rank, (int, float)):
-                out["ranking"] = rank
-            dob = player.get("date_of_birth") or player.get("dob")
-            if dob:
-                try:
-                    born = datetime.fromisoformat(str(dob)[:10]).date()
-                    out["age"] = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
-                except ValueError:
-                    pass
-            overall = rating.get("overall")
-            if isinstance(overall, (int, float)):
-                out["rating"] = overall
-            return out
+            if isinstance(rank, str) and rank.isdigit():
+                rank = int(rank)
+            recent = profile.get("recent_matches") or []
+            return {"rank": rank if isinstance(rank, (int, float)) else None,
+                    "recent": recent, "player": player}
 
-        if aces:
-            for label, profile in ((p1, aces_profile(aces.get("player1"))),
-                                   (p2, aces_profile(aces.get("player2")))):
-                facts = []
-                if profile.get("ranking") is not None:
-                    facts.append(f"ranking #{profile['ranking']}")
-                if profile.get("age") is not None:
-                    facts.append(f"{profile['age']} años")
-                if profile.get("rating") is not None:
-                    facts.append(f"rating {profile['rating']}")
-                if facts:
-                    lines.append(f"📊 AcesAPI — {label}: " + " | ".join(facts))
-            lines.append(f"Fuente independiente AcesAPI: {aces_status}.")
-        else:
-            lines.append(f"AcesAPI: datos no disponibles ({aces_status}).")
+        def aces_recent_lines(label, profile):
+            output = []
+            if not isinstance(profile, dict):
+                return output
+            player_info = profile.get("player") or {}
+            player_id = player_info.get("player_id")
+            for match in (profile.get("recent_matches") or [])[:5]:
+                if not isinstance(match, dict):
+                    continue
+                winner_id = match.get("winner_id")
+                p1_id = match.get("player1_id")
+                p2_id = match.get("player2_id")
+                opponent = match.get("opponent_name") or match.get("opponent")
+                if not opponent:
+                    if str(p1_id) == str(player_id):
+                        opponent = match.get("player2_name") or match.get("player2")
+                    elif str(p2_id) == str(player_id):
+                        opponent = match.get("player1_name") or match.get("player1")
+                result = ("V" if winner_id is not None and str(winner_id) == str(player_id)
+                          else "D" if winner_id is not None else None)
+                fields = [match.get("match_date") or match.get("date"), result,
+                          ("vs " + str(opponent)) if isinstance(opponent, str) else None,
+                          match.get("score"), match.get("tournament"), match.get("surface")]
+                detail = " | ".join(str(value) for value in fields if value)
+                if detail:
+                    output.append("• " + detail)
+            return output
 
-        if not p1_data or not p2_data or min(len(p1_data.get("recent") or []), len(p2_data.get("recent") or [])) < 3:
-            lines.append("⚠️ Sin cinco partidos comparables suficientes: no se emite pronóstico.")
-        else:
-            lines.append("🧠 Lectura: se muestran resultados observados; no se calcula una probabilidad ni se declara ganador sin evidencia comparable.")
+        a1 = aces_profile((aces or {}).get("player1"))
+        a2 = aces_profile((aces or {}).get("player2"))
+        for label, rapid_player, aces_data in ((p1, p1_data, a1), (p2, p2_data, a2)):
+            rank = aces_data.get("rank")
+            if rank is not None:
+                lines.append(f"🏅 {label} — ranking actual: #{int(rank)} (AcesAPI)")
+            else:
+                lines.append(f"🏅 {label} — ranking actual: no disponible.")
+
+            recent = (rapid_player or {}).get("recent") or []
+            if recent:
+                lines.append(f"📚 Últimos partidos de {label} (RapidAPI, hasta 5):")
+                for match in recent[:5]:
+                    detail = " | ".join(str(value) for value in (
+                        match.get("date"), match.get("outcome"),
+                        "vs " + str(match.get("opponent")) if match.get("opponent") else None,
+                        match.get("score"), match.get("tournament"), match.get("surface")
+                    ) if value)
+                    if detail:
+                        lines.append("• " + detail)
+            else:
+                aces_lines = aces_recent_lines(label, (aces or {}).get("player1" if label == p1 else "player2"))
+                if aces_lines:
+                    lines.append(f"📚 Últimos partidos de {label} (AcesAPI, hasta 5):")
+                    lines.extend(aces_lines)
+                else:
+                    lines.append(f"📚 Últimos partidos de {label}: no disponibles en las fuentes consultadas.")
+
+        analysed += 1
         analysed += 1
 
     lines.extend([
