@@ -132,8 +132,9 @@ def tennis_report_fallback():
         if p1 and p2:
             candidates.append({
                 "source": "RapidAPI", "p1": p1, "p2": p2,
-                "tour": item.get("tour"), "surface": None,
-                "tournament": None, "start": None,
+                "tour": item.get("tour"), "surface": item.get("surface"),
+                "tournament": item.get("tournament"), "round": item.get("round"),
+                "start": parse_time(item.get("start_time")),
                 "odds_p1": item.get("odds_p1"),
                 "odds_p2": item.get("odds_p2"),
                 "bookmaker": item.get("bookmaker"),
@@ -179,9 +180,9 @@ def tennis_report_fallback():
     ))
     lines.append(f"Partidos independientes encontrados: {len(candidates)}")
 
-    # Mostrar cuotas reales recibidas del calendario RapidAPI. Esto es una
-    # referencia de mercado, no una recomendación: no se calcula valor esperado
-    # sin una probabilidad propia validada y cuotas comparables.
+    # Tarjetas de mercado: cuotas observadas y probabilidades implícitas.
+    # La normalización elimina el margen proporcional de la casa solo como
+    # referencia matemática; no equivale a una probabilidad propia ni a un pick.
     market_rows = []
     for candidate in candidates:
         if candidate["source"] != "RapidAPI":
@@ -189,25 +190,36 @@ def tennis_report_fallback():
         try:
             odd1 = float(candidate.get("odds_p1"))
             odd2 = float(candidate.get("odds_p2"))
-            if odd1 <= 1.0 or odd2 <= 1.0:
+            if not (1.01 <= odd1 <= 100 and 1.01 <= odd2 <= 100):
                 continue
         except (TypeError, ValueError):
             continue
-        market_rows.append((candidate, odd1, odd2))
-    lines.extend(["", "💹 CUOTAS PREPARTIDO DISPONIBLES (RapidAPI)"])
+        raw1, raw2 = 1 / odd1, 1 / odd2
+        overround = raw1 + raw2
+        fair1, fair2 = raw1 / overround, raw2 / overround
+        market_rows.append((candidate, odd1, odd2, raw1, raw2, fair1, fair2, overround))
+    lines.extend(["", "╔══════════════════════════════╗",
+                  "   💹 MERCADO DE CUOTAS — TENIS",
+                  "╚══════════════════════════════╝"])
     if market_rows:
-        for candidate, odd1, odd2 in market_rows:
-            bookmaker = candidate.get("bookmaker") or "casa no indicada"
-            lines.append(
-                f"• {candidate['p1']} {odd1:.2f} | {candidate['p2']} {odd2:.2f} "
-                f"| {bookmaker}"
-            )
-            lines.append(
-                f"  Probabilidad implícita bruta: {100/odd1:.1f}% / {100/odd2:.1f}% "
-                "(incluye margen de la casa)"
-            )
+        for candidate, odd1, odd2, raw1, raw2, fair1, fair2, overround in market_rows:
+            bookmaker = candidate.get("bookmaker") or "Casa no informada"
+            lines.extend([
+                "",
+                f"🎾 {candidate['p1']}  vs  {candidate['p2']}",
+                f"🏆 {candidate.get('tournament') or 'Torneo no informado'}"
+                + (f" | {candidate.get('tour', '').upper()}" if candidate.get("tour") else ""),
+                (f"🕒 {candidate['start'].strftime('%H:%M')} Ecuador" if candidate.get("start") else "🕒 Hora no confirmada"),
+                f"🏷️ Casa: {bookmaker}",
+                f"┌ CUOTA 1  {odd1:.2f}  │  CUOTA 2  {odd2:.2f}",
+                f"│ {candidate['p1']}: {raw1*100:.1f}% implícita",
+                f"│ {candidate['p2']}: {raw2*100:.1f}% implícita",
+                f"└ Prob. normalizada sin margen: {fair1*100:.1f}% / {fair2*100:.1f}%",
+                f"📐 Margen de mercado estimado: {(overround-1)*100:.1f}%",
+                "🔎 Lectura: precio de mercado; todavía no es una apuesta de valor.",
+            ])
     else:
-        lines.append("No llegaron cuotas verificables para los partidos de hoy.")
+        lines.append("No llegaron dos cuotas prepartido verificables desde RapidAPI.")
     if not candidates:
         lines.extend([
             "",
@@ -264,11 +276,14 @@ def tennis_report_fallback():
             ])
             last_source = source
         start = item.get("start")
-        lines.append(f"⚔️ {p1} vs {p2}")
+        lines.append("━━━━━━━━━━━━━━━━")
+        lines.append(f"🎾 {p1}  VS  {p2}")
         if start and hasattr(start, "strftime"):
             lines.append(f"🕒 {start.strftime('%H:%M')} | Hora Ecuador")
         if item.get("tournament"):
             lines.append(f"🏆 {item['tournament']}")
+        if item.get("round"):
+            lines.append(f"🎯 Ronda: {item['round']}")
         tour_surface = [str(value) for value in (item.get("tour"), item.get("surface")) if value]
         if tour_surface:
             lines.append("🏟️ " + " | ".join(tour_surface))
