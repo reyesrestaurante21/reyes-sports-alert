@@ -93,6 +93,9 @@ def fetch_tennis_enrichment(api_key, target_date):
             if price2 is None:
                 price2 = odds.get("k2")
 
+            tournament = match.get("tournament") or match.get("tournamentName")
+            if isinstance(tournament, dict):
+                tournament = tournament.get("name")
             enriched[key] = {
                 "source_player1": name1,
                 "source_player2": name2,
@@ -104,6 +107,10 @@ def fetch_tennis_enrichment(api_key, target_date):
                 "odds_p2": price2,
                 "bookmaker": bookmaker,
                 "tour": str(match.get("type") or "").lower(),
+                "tournament": tournament,
+                "surface": match.get("surface") or match.get("court"),
+                "round": match.get("round") or match.get("roundName"),
+                "start_time": match.get("date") or match.get("startTime"),
                 "player1_id": p1.get("id"),
                 "player2_id": p2.get("id"),
             }
