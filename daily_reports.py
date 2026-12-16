@@ -159,7 +159,7 @@ def tennis_report():
         if number(height):
             profile_lines.append(f"Altura: {height} cm")
         if status:
-            profile_lines.append(f"Estado registrado: {status}")
+            profile_lines.append(f"Estado competitivo registrado: {status}")
         profile_lines.append(
             "Retiros/abandonos en últimos 5: " + (", ".join(physical_signals) if physical_signals else "ninguno registrado")
         )
@@ -175,7 +175,7 @@ def tennis_report():
         if return_won: serve.append(f"Puntos ganados al resto: {return_won}")
         if number(stats.get("aces")): serve.append(f"Aces: {stats['aces'] / sample:.1f}/partido ({int(stats['aces'])} en {int(sample)})")
         if number(stats.get("doubleFaults")): serve.append(f"Dobles faltas: {stats['doubleFaults'] / sample:.1f}/partido ({int(stats['doubleFaults'])} en {int(sample)})")
-        if len(serve) < 4:
+        if len(serve) < 3:
             return None
 
         match_lines = []
