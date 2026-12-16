@@ -222,7 +222,7 @@ def tennis_report():
             deep_data[key] = data
         rapid_status[key] = status
 
-    def player_metrics(player):
+    def player_metrics(player, current_surface):
         if not isinstance(player, dict):
             return None
         recent = player.get("recent") or []
@@ -267,7 +267,8 @@ def tennis_report():
         p2 = players.get("p2")
         if not p1 or not p2:
             continue
-        m1, m2 = player_metrics(p1), player_metrics(p2)
+        current_surface = match["item"].get("surface") or ""
+        m1, m2 = player_metrics(p1, current_surface), player_metrics(p2, current_surface)
         if not m1 or not m2:
             continue
         underdog_side = match["underdog_side"]
