@@ -172,10 +172,10 @@ def tennis_report():
     # Live Tennis es la base del universo de partidos y de los rankings.
     # Se revisan cruces repartidos por toda la jornada, aprovechando la caché
     # y el presupuesto FREE de perfiles (máximo 65 perfiles nuevos al día).
-    if len(upcoming) <= 32:
+    if len(upcoming) <= 20:
         profile_candidates = upcoming
     else:
-        indexes = sorted({round(i * (len(upcoming) - 1) / 31) for i in range(32)})
+        indexes = sorted({round(i * (len(upcoming) - 1) / 19) for i in range(20)})
         profile_candidates = [upcoming[i] for i in indexes]
 
     live_profiles = {}
@@ -371,7 +371,7 @@ def tennis_report():
     lines = [
         "🎾 REYES SPORALERT — POSIBLES GANADORES",
         f"📅 {today.isoformat()} | Hora de Ecuador",
-        f"Partidos programados revisados: {len(upcoming)}",
+        f"Partidos en calendario: {len(upcoming)} | Cruces comparados con perfiles Live Tennis: {len(profile_candidates)}",
         "Selección: posibles sorpresas entre jugadores con ranking inferior.",
         ""
     ]
