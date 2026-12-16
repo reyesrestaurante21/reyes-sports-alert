@@ -491,7 +491,9 @@ def tennis_report():
 
     # Analizar todos los cruces con ranking verificable, sin un tope artificial.
     ranked_matchups.sort(key=lambda x: (x["difference"], -x["underdog_rank"]), reverse=True)
-    deep_candidates = ranked_matchups
+    # RapidAPI FREE tiene 50 solicitudes/día. Dos cruces como máximo por
+    # revisión mantienen el consumo estimado en 15 llamadas por informe.
+    deep_candidates = ranked_matchups[:2]
 
     from tennis_enrichment import fetch_daily_matchup_analysis
     deep_data = {}
