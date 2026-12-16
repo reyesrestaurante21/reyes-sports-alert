@@ -112,7 +112,7 @@ def fetch_tennis_enrichment(api_key, target_date):
         # El historial detallado se consulta solo para los dos cruces priorizados
         # por ejecución en fetch_daily_matchup_analysis, para proteger el plan FREE.
 
-        return enriched, f"consultada correctamente ({len(enriched)} partidos; {stats_added} informes H2H estadísticos; {history_added} historiales)"
+        return enriched, f"consultada correctamente ({len(enriched)} partidos del día)"
     except requests.RequestException as exc:
         print(f"Tennis API enrichment error: {exc}")
         return {}, f"error de conexión: {type(exc).__name__}"
