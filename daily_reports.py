@@ -239,8 +239,8 @@ def tennis_report_fallback():
         if not isinstance(recent, list) or not recent:
             return 0
         wins = losses = 0
-        lines.append(f"📚 Últimos partidos de {label} ({provider}, hasta 5):")
-        for match in recent[:5]:
+        lines.append(f"📚 Últimos 3 partidos de {label} ({provider}):")
+        for match in recent[:3]:
             if not isinstance(match, dict):
                 continue
             outcome = str(match.get("outcome") or match.get("result") or "").lower()
@@ -262,6 +262,21 @@ def tennis_report_fallback():
         if wins + losses:
             lines.append(f"Balance registrado: {wins} victorias / {losses} derrotas.")
         return wins + losses
+
+    def show_cito_player_data(label):
+        """Cito aporta ranking y forma como fuente independiente."""
+        player_id, profile, profile_status = fetch_cito_player(cito_key, label)
+        rank = None
+        if isinstance(profile, dict):
+            rank = profile.get("current_rank")
+            if not isinstance(rank, (int, float)):
+                rank = profile.get("last_rank")
+        if isinstance(rank, (int, float)) and not isinstance(rank, bool) and rank > 0:
+            lines.append(f"🏅 {label} — ranking: #{int(rank)} (Cito).")
+        if player_id:
+            form, form_status = fetch_cito_player_form(cito_key, player_id, limit=3)
+            show_recent(label, form, "Cito")
+        return profile_status
 
     last_source = None
     for item in candidates:
@@ -309,8 +324,10 @@ def tennis_report_fallback():
                 player = players.get(player_key) or {}
                 profile = player.get("profile") or {}
                 rank = profile.get("current_rank") or profile.get("ranking") or profile.get("rank")
-                if isinstance(rank, (int, float)) and rank > 0:
+                if isinstance(rank, (int, float)) and not isinstance(rank, bool) and rank > 0:
                     lines.append(f"🏅 {label} — ranking: #{int(rank)} (RapidAPI).")
+                # Si RapidAPI no entrega ranking, se consulta Cito por separado.
+                show_cito_player_data(label)
                 recent = player.get("recent") or []
                 show_recent(label, recent, "RapidAPI")
                 stats = player.get("recent_stats") or {}
@@ -350,19 +367,9 @@ def tennis_report_fallback():
 
         elif source == "Cito":
             for label in (p1, p2):
-                player_id, profile, profile_status = fetch_cito_player(cito_key, label)
-                rank = None
-                if isinstance(profile, dict):
-                    rank = profile.get("current_rank")
-                    if not isinstance(rank, (int, float)):
-                        rank = profile.get("last_rank")
-                if isinstance(rank, (int, float)) and rank > 0:
-                    lines.append(f"🏅 {label} — ranking: #{int(rank)} (Cito).")
-                if player_id:
-                    form, form_status = fetch_cito_player_form(cito_key, player_id, limit=5)
-                    show_recent(label, form, "Cito")
-                    # Solo se imprimen datos devueltos por Cito; los estados y
-                    # campos ausentes no se convierten en estadísticas del jugador.
+                show_cito_player_data(label)
+                # Solo se imprimen datos devueltos por Cito; los estados y
+                # campos ausentes no se convierten en estadísticas del jugador.
 
         else:
             lines.append(
