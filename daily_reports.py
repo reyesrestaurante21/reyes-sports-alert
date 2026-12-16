@@ -159,8 +159,21 @@ def tennis_report_fallback():
             })
 
     source_order = {"RapidAPI": 0, "Cito": 1, "SportStatsAPI": 2}
+
+    def has_verified_market_odds(candidate):
+        try:
+            return (
+                float(candidate.get("odds_p1")) > 1.0
+                and float(candidate.get("odds_p2")) > 1.0
+            )
+        except (TypeError, ValueError):
+            return False
+
+    # Priorizar para análisis profundo los partidos que sí traen dos cuotas
+    # válidas; no se confunde disponibilidad de cuota con valor de apuesta.
     candidates.sort(key=lambda x: (
         source_order.get(x["source"], 99),
+        not has_verified_market_odds(x),
         x["start"] is None,
         x["start"] or datetime.max.replace(tzinfo=ECUADOR)
     ))
