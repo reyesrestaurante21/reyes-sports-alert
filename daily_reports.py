@@ -21,12 +21,29 @@ TIMEOUT = 25
 
 
 def get_json(url, headers, params=None):
-    response = requests.get(url, headers=headers, params=params or {}, timeout=TIMEOUT)
-    response.raise_for_status()
-    payload = response.json()
-    if not isinstance(payload, (dict, list)):
-        raise RuntimeError("La API devolvió un formato inesperado.")
-    return payload
+    last_response = None
+    for attempt in range(4):
+        response = requests.get(url, headers=headers, params=params or {}, timeout=TIMEOUT)
+        if response.status_code == 429:
+            last_response = response
+            retry_after = response.headers.get("Retry-After")
+            try:
+                wait_seconds = int(retry_after)
+            except (TypeError, ValueError):
+                wait_seconds = 20 * (attempt + 1)
+            wait_seconds = min(max(wait_seconds, 5), 90)
+            if attempt < 3:
+                print(f"Live Tennis limitó la consulta (429); reintento en {wait_seconds}s.")
+                time.sleep(wait_seconds)
+                continue
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, (dict, list)):
+            raise RuntimeError("La API devolvió un formato inesperado.")
+        return payload
+    if last_response is not None:
+        raise RuntimeError("Live Tennis mantiene el límite 429 tras varios reintentos; no se genera una cartilla incompleta.")
+    raise RuntimeError("No se pudo consultar Live Tennis.")
 
 
 def send_telegram(message):
