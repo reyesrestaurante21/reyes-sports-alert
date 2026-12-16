@@ -236,8 +236,6 @@ def tennis_report():
             underdog_side, underdog_name, underdog_rank = "p2", p2name, r2
             favorite_name, favorite_rank = p1name, r1
         difference = abs(r1 - r2)
-        if difference < 25:
-            continue
         ranked_matchups.append({
             "start": start_time, "item": item, "p1": p1name, "p2": p2name,
             "underdog_side": underdog_side, "underdog": underdog_name,
@@ -246,10 +244,9 @@ def tennis_report():
             "p1_live": p1_profile, "p2_live": p2_profile,
         })
 
-    # Evita gastar RapidAPI en partidos al azar: prioriza diferencias reales
-    # de ranking, pero mantiene diversidad en los torneos/horarios.
+    # Analizar todos los cruces con ranking verificable, sin un tope artificial.
     ranked_matchups.sort(key=lambda x: (x["difference"], -x["underdog_rank"]), reverse=True)
-    deep_candidates = ranked_matchups[:3]
+    deep_candidates = ranked_matchups
 
     from tennis_enrichment import fetch_daily_matchup_analysis
     deep_data = {}
@@ -259,7 +256,7 @@ def tennis_report():
             os.getenv("TENNIS_RAPIDAPI_KEY"),
             match["p1"], match["p2"], max_recent=5
         )
-        key = tuple(sorted((match["p1"].casefold(), match["p2"].casefold())))
+        key = matchup_key(match["p1"], match["p2"])
         if isinstance(data, dict) and data:
             deep_data[key] = data
         rapid_status[key] = status
@@ -425,7 +422,6 @@ def tennis_report():
         })
 
     picks.sort(key=lambda x: x["score"], reverse=True)
-    picks = picks[:3]
 
     lines = [
         "🎾 REYES SPORALERT — POSIBLES GANADORES",
