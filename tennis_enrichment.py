@@ -301,6 +301,134 @@ def fetch_recent_player_matches(api_key, players, max_players=12):
     return result, f"{calls} consultas de forma reciente"
 
 
+
+def fetch_daily_matchup_analysis(api_key, player1_name, player2_name, max_recent=5):
+    """Full factual preview: bios, last five, recent serve/return, H2H and retirement signals."""
+    if not api_key:
+        return {}, "RapidAPI no configurada"
+    headers = {"X-RapidAPI-Key": api_key, "X-RapidAPI-Host": HOST}
+
+    def request_json(url, params=None):
+        response = requests.get(url, headers=headers, params=params or {}, timeout=TIMEOUT)
+        if response.status_code in (403, 404, 429):
+            return None
+        response.raise_for_status()
+        payload = response.json()
+        return payload if isinstance(payload, (dict, list)) else None
+
+    def resolve(name):
+        payload = request_json(f"{BASE_URL}/tennis/v2/search", {"search": name})
+        if not isinstance(payload, dict):
+            return None
+        found = []
+        target = str(name or "").casefold().replace(".", " ").split()
+        for bucket in payload.get("data", []) or []:
+            if not isinstance(bucket, dict):
+                continue
+            category = str(bucket.get("category") or "")
+            if category not in ("player_atp", "player_wta"):
+                continue
+            tour = "atp" if category == "player_atp" else "wta"
+            for item in bucket.get("result", []) or []:
+                if not isinstance(item, dict) or item.get("id") is None:
+                    continue
+                full = str(item.get("name") or "").casefold().replace(".", " ").split()
+                exact = _norm_name(item.get("name")) == _norm_name(name)
+                abbreviated = (
+                    len(target) >= 2 and len(full) >= 2 and len(target[0]) == 1
+                    and target[0] == full[0][:1] and target[-1] == full[-1]
+                )
+                if exact or abbreviated:
+                    found.append({"id": item["id"], "name": item.get("name"), "tour": tour})
+        unique = {(str(p["id"]), p["tour"]): p for p in found}
+        return list(unique.values())[0] if len(unique) == 1 else None
+
+    try:
+        p1, p2 = resolve(player1_name), resolve(player2_name)
+        if not p1 or not p2 or p1["tour"] != p2["tour"]:
+            return {}, "jugadores no identificados de forma inequívoca"
+        tour = p1["tour"]
+        output = {"players": {}, "h2h": [], "h2h_checked": False}
+
+        for side, player in (("p1", p1), ("p2", p2)):
+            profile_payload = request_json(
+                f"{BASE_URL}/tennis/v2/{tour}/player/profile/{player['id']}",
+                {"include": "ranking,country"}
+            )
+            profile = profile_payload.get("data") if isinstance(profile_payload, dict) else None
+            if not isinstance(profile, dict):
+                return {}, "perfil biográfico incompleto"
+            player["profile"] = profile
+
+            past_payload = request_json(
+                f"{BASE_URL}/tennis/v2/{tour}/player/past-matches/{player['id']}",
+                {"pageSize": max_recent, "pageNo": 1,
+                 "include": "round,tournament.court,tournament.rank,stat"}
+            )
+            past_rows = past_payload.get("data", []) if isinstance(past_payload, dict) else []
+            if not isinstance(past_rows, list):
+                past_rows = []
+            recent = []
+            for match in past_rows[:max_recent]:
+                if not isinstance(match, dict):
+                    continue
+                a, b = match.get("player1") or {}, match.get("player2") or {}
+                aid, bid = a.get("id"), b.get("id")
+                winner_id = match.get("match_winner")
+                if winner_id is None:
+                    winner_id = aid  # Matchstat archive convention: player1 is the winner.
+                if str(player["id"]) == str(aid):
+                    opponent, won = b.get("name"), str(winner_id) == str(player["id"])
+                elif str(player["id"]) == str(bid):
+                    opponent, won = a.get("name"), str(winner_id) == str(player["id"])
+                else:
+                    continue
+                tournament = match.get("tournament") or {}
+                court = tournament.get("court") if isinstance(tournament, dict) else None
+                recent.append({
+                    "date": match.get("date"),
+                    "opponent": opponent,
+                    "score": match.get("result") or match.get("score"),
+                    "outcome": "V" if won else "D",
+                    "tournament": tournament.get("name") if isinstance(tournament, dict) else None,
+                    "surface": court.get("name") if isinstance(court, dict) else court,
+                    "result_type": match.get("result_type"),
+                })
+
+            stats_payload = request_json(
+                f"{BASE_URL}/tennis/v2/h2h/recent-stats/{tour}/{player['id']}"
+            )
+            recent_stats = {}
+            if isinstance(stats_payload, dict):
+                root = stats_payload.get("recentStats") or stats_payload.get("data") or {}
+                if isinstance(root, dict):
+                    recent_stats = root.get("playerStats") or root.get("stats") or {}
+            output["players"][side] = {
+                "identity": player, "profile": profile, "recent": recent,
+                "recent_stats": recent_stats if isinstance(recent_stats, dict) else {},
+            }
+
+        h2h_payload = request_json(
+            f"{BASE_URL}/tennis/v2/{tour}/h2h/matches/{p1['id']}/{p2['id']}",
+            {"includeAll": "true", "pageSize": 50, "include": "round,tournament"}
+        )
+        if isinstance(h2h_payload, dict):
+            output["h2h_checked"] = True
+            for match in h2h_payload.get("data", []) or []:
+                if not isinstance(match, dict):
+                    continue
+                a, b = match.get("player1") or {}, match.get("player2") or {}
+                if a.get("id") is not None and b.get("id") is not None:
+                    output["h2h"].append({
+                        "date": match.get("date"), "winner": a.get("name"),
+                        "loser": b.get("name"), "score": match.get("result"),
+                        "result_type": match.get("result_type"),
+                    })
+        return output, "consulta completada"
+    except (requests.RequestException, ValueError, TypeError, AttributeError) as exc:
+        print(f"Daily matchup analysis skipped: {type(exc).__name__}")
+        return {}, f"error de consulta: {type(exc).__name__}"
+
 def fetch_live_match_analysis(api_key, player1_name, player2_name, max_recent=5):
     """Resolve both players safely, then fetch recent results, serve stats and H2H for a live alert."""
     if not api_key:
