@@ -3,7 +3,7 @@ import sys
 import requests
 import time
 from tennis_cache import get_cached_profile
-from tennis_enrichment import fetch_daily_matchup_analysis
+from tennis_enrichment import fetch_daily_matchup_analysis, fetch_tennis_enrichment, find_enrichment
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -178,6 +178,26 @@ def tennis_report():
         elif hand in ("L", "left"):
             parts.append("zurdo")
         return parts
+
+    # Fusionar la información del calendario RapidAPI con los partidos Live Tennis.
+    # La coincidencia se hace por nombres normalizados; los IDs de proveedores
+    # distintos nunca se mezclan.
+    def normalized_name(value):
+        import unicodedata
+        value = unicodedata.normalize("NFKD", str(value or ""))
+        value = "".join(ch for ch in value if not unicodedata.combining(ch))
+        return "".join(ch.lower() for ch in value if ch.isalnum())
+
+    def matchup_key(a, b):
+        return tuple(sorted((normalized_name(a), normalized_name(b))))
+
+    rapid_schedule, rapid_schedule_status = fetch_tennis_enrichment(
+        os.getenv("TENNIS_RAPIDAPI_KEY"), today
+    )
+    for _, item, p1name, p2name in upcoming:
+        rapid = find_enrichment(rapid_schedule, p1name, p2name)
+        if rapid:
+            item["_rapidapi"] = rapid
 
     # No muestrear: recorrer todos los partidos del calendario.
     # La caché y el presupuesto compartido limitan solo perfiles nuevos.
