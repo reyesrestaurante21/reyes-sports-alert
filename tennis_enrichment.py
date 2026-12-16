@@ -108,92 +108,9 @@ def fetch_tennis_enrichment(api_key, target_date):
                 "player2_id": p2.get("id"),
             }
 
-        # Estadísticas agregadas H2H: máximo 3 consultas por informe.
-        # La cuota FREE depende del plan vigente; limitar consumo hasta verificarla.
-        stats_added = 0
-        for entry in enriched.values():
-            tour = entry.get("tour")
-            player1_id = entry.get("player1_id")
-            player2_id = entry.get("player2_id")
-            h2h_count = entry.get("h2h_matches") or 0
-            if tour not in ("atp", "wta") or not player1_id or not player2_id or not h2h_count:
-                continue
-            if stats_added >= 3:
-                break
-            stats_url = f"{BASE_URL}/tennis/v2/{tour}/h2h/stats/{player1_id}/{player2_id}"
-            stats_response = requests.get(
-                stats_url,
-                headers=headers,
-                params={"includeAll": "true"},
-                timeout=TIMEOUT,
-            )
-            if stats_response.status_code == 429:
-                break
-            if stats_response.status_code == 403:
-                continue
-            if stats_response.status_code == 404:
-                continue
-            try:
-                stats_response.raise_for_status()
-            except requests.RequestException as exc:
-                print(f"H2H stats skipped: {type(exc).__name__}")
-                continue
-            stats_payload = stats_response.json()
-            stats_data = stats_payload.get("data", {}) if isinstance(stats_payload, dict) else {}
-            if isinstance(stats_data, dict):
-                entry["h2h_stats"] = stats_data
-            stats_added += 1
-
-        # Historial de enfrentamientos: máximo 3 consultas adicionales por informe.
-        history_added = 0
-        for entry in enriched.values():
-            tour = entry.get("tour")
-            player1_id = entry.get("player1_id")
-            player2_id = entry.get("player2_id")
-            h2h_count = entry.get("h2h_matches") or 0
-            if tour not in ("atp", "wta") or not player1_id or not player2_id or not h2h_count:
-                continue
-            if history_added >= 3:
-                break
-            history_url = f"{BASE_URL}/tennis/v2/{tour}/h2h/matches/{player1_id}/{player2_id}"
-            history_response = requests.get(
-                history_url,
-                headers=headers,
-                params={"includeAll": "true", "pageSize": 3, "include": "round,tournament"},
-                timeout=TIMEOUT,
-            )
-            if history_response.status_code == 429:
-                break
-            if history_response.status_code == 403:
-                continue
-            if history_response.status_code == 404:
-                continue
-            try:
-                history_response.raise_for_status()
-            except requests.RequestException as exc:
-                print(f"H2H history skipped: {type(exc).__name__}")
-                continue
-            history_payload = history_response.json()
-            history_rows = history_payload.get("data", []) if isinstance(history_payload, dict) else []
-            past = []
-            if isinstance(history_rows, list):
-                for old_match in history_rows[:3]:
-                    if not isinstance(old_match, dict):
-                        continue
-                    old_p1 = old_match.get("player1") or {}
-                    old_p2 = old_match.get("player2") or {}
-                    tournament = old_match.get("tournament") or {}
-                    old_round = old_match.get("round") or {}
-                    past.append({
-                        "date": old_match.get("date"),
-                        "winner": old_p1.get("name") if isinstance(old_p1, dict) else None,
-                        "loser": old_p2.get("name") if isinstance(old_p2, dict) else None,
-                        "score": old_match.get("result"),
-                        "tournament": tournament.get("name") if isinstance(tournament, dict) else None,
-                        "round": old_round.get("name") if isinstance(old_round, dict) else None,
-                    })
-            entry["past_matches"] = past
-            history_added += 1
+        # El resumen H2H y las cuotas que vengan en el calendario se conservan.
+        # El historial detallado se consulta solo para los dos cruces priorizados
+        # por ejecución en fetch_daily_matchup_analysis, para proteger el plan FREE.
 
         return enriched, f"consultada correctamente ({len(enriched)} partidos; {stats_added} informes H2H estadísticos; {history_added} historiales)"
     except requests.RequestException as exc:
