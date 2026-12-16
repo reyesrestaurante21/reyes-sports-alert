@@ -6,6 +6,11 @@ concurrency:
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "daily_reports.py"
+      - ".github/workflows/tennis_daily.yml"
   schedule:
     # Ecuador (UTC-5): 12:00, 15:00 y 18:00.
     - cron: "0 17,20,23 * * *"
