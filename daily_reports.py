@@ -160,6 +160,30 @@ def tennis_report():
         value = profile.get("ranking") or profile.get("currentRank")
         return value if number(value) and value > 0 else None
 
+    def age_of(profile):
+        if not isinstance(profile, dict):
+            return None
+        keys = {"date_of_birth", "dateofbirth", "birth_date", "birthdate", "dob"}
+        def walk(value):
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if str(key).replace("-", "_").lower() in keys and isinstance(item, str):
+                        try:
+                            born = datetime.fromisoformat(item[:10]).date()
+                            return today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+                        except ValueError:
+                            pass
+                    found = walk(item)
+                    if found is not None:
+                        return found
+            elif isinstance(value, list):
+                for item in value:
+                    found = walk(item)
+                    if found is not None:
+                        return found
+            return None
+        return walk(profile)
+
     def profile_line(profile):
         if not isinstance(profile, dict):
             return []
@@ -318,6 +342,10 @@ def tennis_report():
         underdog_side = match["underdog_side"]
         underdog_data = m1 if underdog_side == "p1" else m2
         favorite_data = m2 if underdog_side == "p1" else m1
+        underdog_profile = match["p1_live"] if underdog_side == "p1" else match["p2_live"]
+        favorite_profile = match["p2_live"] if underdog_side == "p1" else match["p1_live"]
+        underdog_age = age_of(underdog_profile)
+        favorite_age = age_of(favorite_profile)
 
         # No se recomienda una sorpresa solo por tener una cuota/ranking alto:
         # se exige forma reciente comparable y al menos una señal adicional.
@@ -348,6 +376,12 @@ def tennis_report():
         if underdog_data["surface_rate"] is not None and favorite_data["surface_rate"] is not None:
             factors.append(underdog_data["surface_rate"] - favorite_data["surface_rate"])
             weights.append(0.15)
+        if underdog_age is not None and favorite_age is not None:
+            # La edad pesa poco y solo cuando ambas fechas de nacimiento están verificadas.
+            age_signal = max(-1.0, min(1.0, (favorite_age - underdog_age) / 10.0))
+            if age_signal:
+                factors.append(age_signal)
+                weights.append(0.05)
         h2h = data.get("h2h") or []
         if h2h:
             identity1 = (p1.get("identity") or {}).get("name")
@@ -471,37 +505,10 @@ def tennis_report():
         live_profile = match["p1_live"] if underdog_side == "p1" else match["p2_live"]
         fav_profile = match["p2_live"] if underdog_side == "p1" else match["p1_live"]
 
-        def birth_date(profile):
-            if not isinstance(profile, dict):
-                return None
-            keys = {"date_of_birth", "dateofbirth", "birth_date", "birthdate", "dob"}
-            def walk(value):
-                if isinstance(value, dict):
-                    for k, v in value.items():
-                        if str(k).replace("-", "_").lower() in keys and isinstance(v, str):
-                            try:
-                                return datetime.fromisoformat(v[:10]).date()
-                            except ValueError:
-                                pass
-                        found = walk(v)
-                        if found:
-                            return found
-                elif isinstance(value, list):
-                    for item in value:
-                        found = walk(item)
-                        if found:
-                            return found
-                return None
-            return walk(profile)
-
-        born_under = birth_date(live_profile)
-        born_fav = birth_date(fav_profile)
-        if born_under and born_fav:
-            age_under = today.year - born_under.year - ((today.month, today.day) < (born_under.month, born_under.day))
-            age_fav = today.year - born_fav.year - ((today.month, today.day) < (born_fav.month, born_fav.day))
+        if underdog_age is not None and favorite_age is not None:
             selected_age, opponent_age = (
-                (age_under, age_fav) if selected_side == underdog_side
-                else (age_fav, age_under)
+                (underdog_age, favorite_age) if selected_side == underdog_side
+                else (favorite_age, underdog_age)
             )
             evidence.append(
                 f"Edad verificada: {selected_name} {selected_age} años vs "
