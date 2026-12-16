@@ -57,5 +57,7 @@ jobs:
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: .cache/tennis_player_profiles.json
+          path: |
+            .cache/tennis_player_profiles.json
+            .cache/cito_player_data.json
           key: tennis-player-cache-${{ github.run_id }}
