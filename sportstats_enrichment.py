@@ -32,6 +32,9 @@ def fetch_sportstats_matches(api_key, target_date):
     """One daily schedule request; never calls paid statistics or Insights."""
     if not api_key:
         return [], "SportStatsAPI no configurada"
+
+    stage = "solicitud HTTP"
+    response = None
     try:
         response = requests.get(
             f"{BASE_URL}/matches",
@@ -46,13 +49,29 @@ def fetch_sportstats_matches(api_key, target_date):
         if response.status_code == 429:
             return [], "SportStatsAPI alcanzó su límite gratuito (HTTP 429)"
         response.raise_for_status()
-        payload = response.json()
-        if not isinstance(payload, dict) or payload.get("success") is not True:
-            return [], "SportStatsAPI devolvió una respuesta no válida"
+
+        stage = "lectura JSON"
+        try:
+            payload = response.json()
+        except ValueError:
+            content_type = response.headers.get("Content-Type", "no indicado").split(";")[0]
+            return [], (
+                f"HTTP {response.status_code}; respuesta no JSON "
+                f"(Content-Type: {content_type})"
+            )
+
+        stage = "validación del formato"
+        if not isinstance(payload, dict):
+            return [], "SportStatsAPI respondió, pero el contenido JSON no es un objeto"
+        if payload.get("success") is not True:
+            api_message = payload.get("message") or payload.get("error") or "sin detalle"
+            return [], f"SportStatsAPI indicó success distinto de true: {str(api_message)[:160]}"
         rows = payload.get("data")
         if not isinstance(rows, list):
-            return [], "SportStatsAPI no devolvió una lista de partidos"
+            keys = ", ".join(str(key) for key in list(payload.keys())[:12])
+            return [], f"JSON válido, pero falta data como lista (campos recibidos: {keys})"
 
+        stage = "lectura de partidos"
         cleaned = []
         for match in rows:
             if not isinstance(match, dict):
@@ -60,7 +79,8 @@ def fetch_sportstats_matches(api_key, target_date):
             p1, p2 = match.get("competitor1") or {}, match.get("competitor2") or {}
             if not isinstance(p1, dict) or not isinstance(p2, dict):
                 continue
-            name1, name2 = str(p1.get("name") or "").strip(), str(p2.get("name") or "").strip()
+            name1 = str(p1.get("name") or "").strip()
+            name2 = str(p2.get("name") or "").strip()
             if not name1 or not name2:
                 continue
             start = match.get("start_at") or match.get("start_time") or match.get("start_date")
@@ -77,9 +97,10 @@ def fetch_sportstats_matches(api_key, target_date):
             })
         return cleaned, f"consulta completada ({len(cleaned)} partidos del día)"
     except requests.RequestException as exc:
-        return [], f"error de red ({type(exc).__name__})"
-    except (ValueError, TypeError, AttributeError):
-        return [], "respuesta no procesable"
+        status_code = f" (HTTP {response.status_code})" if response is not None else ""
+        return [], f"error de red{status_code} ({type(exc).__name__})"
+    except (ValueError, TypeError, AttributeError, KeyError) as exc:
+        return [], f"error en {stage} ({type(exc).__name__})"
 
 
 def find_sportstats_match(matches, player1_name, player2_name):
