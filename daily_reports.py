@@ -865,7 +865,8 @@ def tennis_report():
         f"Partidos en calendario: {len(upcoming)} | Con perfiles/rankings comparables: {len(ranked_matchups)}",
         f"Coincidencias de calendario: RapidAPI {rapid_overlap_count} | Cito {cito_overlap_count} | SportStatsAPI {sportstats_overlap_count} | Análisis RapidAPI: {len(deep_data)}",
         f"Selecciones con evidencia: {len(picks)} | Perfiles Live Tennis nuevos: {profile_calls}",
-        f"Fuentes: Live Tennis + RapidAPI ({rapid_schedule_status}) + Cito ({cito_schedule_status}) + SportStatsAPI ({sportstats_status}).",
+        f"AcesAPI FREE: {len(aces_status)} cruces revisados | " + ("; ".join(aces_status.values()) if aces_status else "sin cruce ATP/WTA analizado"),
+        f"Fuentes: Live Tennis + RapidAPI ({rapid_schedule_status}) + AcesAPI FREE + Cito ({cito_schedule_status}) + SportStatsAPI ({sportstats_status}).",
         "Cada partido se presenta una sola vez; solo se muestran datos que las fuentes devolvieron.",
         ""
     ]
