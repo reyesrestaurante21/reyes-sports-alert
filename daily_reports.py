@@ -107,79 +107,193 @@ def parse_time(value):
 
 
 def tennis_report_fallback():
-    """Cito-first schedule report; SportStatsAPI is fallback only. No fabricated picks."""
-    today = datetime.now(ECUADOR).date()
-    cito_rows, cito_status = fetch_cito_upcoming(
-        os.getenv("CITOAPI_KEY"), today, limit=100
+    """Cito-only evidence report. One matchup per daily cache window; no invented stats."""
+    from cito_enrichment import (
+        fetch_cito_player, fetch_cito_player_form, fetch_cito_player_stats,
+        fetch_cito_h2h, save_cito_cache,
     )
-    source = "Cito API"
-    selected = cito_rows or []
-    sportstats_status = "no consultada (Cito devolvió partidos)"
-    if not selected:
-        sportstats_rows, sportstats_status = fetch_sportstats_matches(
-            os.getenv("SPORTSTATSAPI_KEY"), today
-        )
-        if sportstats_rows:
-            selected = sportstats_rows
-            source = "SportStatsAPI (respaldo)"
-        else:
-            source = "sin calendario disponible"
-
-    def get_start(item):
-        value = item.get("start_local") or item.get("start_at") or item.get("scheduled_at")
-        if hasattr(value, "astimezone"):
-            return value
-        return parse_time(value)
+    today = datetime.now(ECUADOR).date()
+    api_key = os.getenv("CITOAPI_KEY")
+    cito_rows, cito_status = fetch_cito_upcoming(api_key, today, limit=100)
 
     scheduled = []
-    seen = set()
-    for item in selected:
-        if not isinstance(item, dict):
-            continue
-        p1 = item.get("player1") or ""
-        p2 = item.get("player2") or ""
-        start = get_start(item)
-        if not p1 or not p2 or not start or start.date() != today:
+    for item in cito_rows:
+        start = item.get("start_local")
+        if not start or start.date() != today:
             continue
         status = str(item.get("status") or "").lower()
         if any(word in status for word in ("finished", "completed", "cancelled", "retired")):
             continue
-        key = tuple(sorted(("".join(ch.lower() for ch in str(p1) if ch.isalnum()),
-                            "".join(ch.lower() for ch in str(p2) if ch.isalnum()))))
-        if not all(key) or key in seen:
-            continue
-        seen.add(key)
-        scheduled.append((start, item, p1, p2))
-    scheduled.sort(key=lambda row: row[0])
+        scheduled.append((start, item))
+    scheduled.sort(key=lambda pair: pair[0])
 
     lines = [
-        "🎾 REYES SPORALERT — CALENDARIO Y RESPALDO",
+        "🎾 REYES SPORALERT — ANÁLISIS CON DATOS",
         f"📅 {today.isoformat()} | Hora de Ecuador",
-        f"Fuente principal: Cito API ({cito_status})",
-        f"Fuente de respaldo: SportStatsAPI ({sportstats_status})",
-        f"Calendario utilizado: {source}",
-        f"Partidos programados encontrados: {len(scheduled)}",
+        f"Calendario: Cito API ({cito_status})",
+        f"Partidos verificables hoy: {len(scheduled)}",
+        "Fuente de análisis: Cito API FREE | sin Live Tennis ni endpoints de pago.",
         "",
     ]
     if not scheduled:
-        lines.append("⚠️ Ninguna fuente gratuita devolvió partidos verificables para hoy.")
-    else:
-        for start, item, p1, p2 in scheduled:
-            tournament = item.get("tournament") or item.get("tournament_name") or "Torneo no indicado"
-            tour = item.get("tour") or item.get("circuit") or ""
-            surface = item.get("surface") or "superficie no indicada"
-            round_name = item.get("round") or ""
-            details = " | ".join(str(x) for x in (tour, surface, round_name) if x)
-            lines.append(f"🕒 {start.strftime('%H:%M')} — {p1} vs {p2}")
-            lines.append(f"🏆 {tournament}" + (f" | {details}" if details else ""))
-            lines.append("")
+        lines.extend([
+            "⚠️ No hay cruces futuros verificables en el calendario de Cito.",
+            "No se publica una selección sin partido confirmado.",
+        ])
+        send_telegram("\n".join(lines))
+        return
+
+    # A single matchup per daily cache window protects the 500-call monthly allowance.
+    start, item = scheduled[0]
+    p1, p2 = item.get("player1"), item.get("player2")
     lines.extend([
-        "Live Tennis está temporalmente desactivada para proteger su cuota.",
-        "Cito y SportStatsAPI en sus planes gratuitos aportan calendario/resultados; no se presentan como proveedores de estadísticas avanzadas, rankings, lesiones ni puntos en vivo.",
-        "No se emiten posibles ganadores sin datos comparables verificados.",
+        "━━━━━━━━━━━━━━━━",
+        f"⚔️ {p1} vs {p2}",
+        f"🕒 {start.strftime('%H:%M')} | {item.get('tournament') or 'Torneo no indicado'}",
+        f"🏟️ {item.get('tour') or 'Tour no indicado'} | Superficie: {item.get('surface') or 'no indicada'} | Ronda: {item.get('round') or 'no indicada'}",
+        "",
     ])
-    if source == "SportStatsAPI (respaldo)":
-        lines.append("Data: SportStatsAPI — https://sportstatsapi.com")
+
+    id1, profile1, status1 = fetch_cito_player(api_key, p1)
+    id2, profile2, status2 = fetch_cito_player(api_key, p2)
+    if not id1 or not id2 or not profile1 or not profile2:
+        lines.extend([
+            "⚠️ No se pudo verificar la identidad/perfil de ambos jugadores con coincidencia exacta.",
+            f"Estado de perfiles: {status1} | {status2}",
+            "Se descarta este cruce del análisis; no se adivinan rankings ni estadísticas.",
+        ])
+        save_cito_cache()
+        send_telegram("\n".join(lines))
+        return
+
+    def val(profile, *keys):
+        for key in keys:
+            value = profile.get(key)
+            if value not in (None, ""):
+                return value
+        return None
+
+    def age(profile):
+        dob = val(profile, "dob", "date_of_birth", "birth_date")
+        try:
+            born = datetime.fromisoformat(str(dob)[:10]).date()
+            return today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+        except (TypeError, ValueError):
+            return None
+
+    def rank(profile):
+        return val(profile, "current_rank", "last_rank")
+
+    def pct_text(obj, keys):
+        if not isinstance(obj, dict):
+            return None
+        for key in keys:
+            value = obj.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return f"{value:.1f}%"
+            if isinstance(value, dict):
+                for nested in ("pct", "percentage", "value"):
+                    v = value.get(nested)
+                    if isinstance(v, (int, float)):
+                        return f"{v:.1f}%"
+        return None
+
+    def profile_summary(name, profile):
+        pieces = []
+        r = rank(profile)
+        pieces.append(f"Ranking #{r}" if r else "Ranking no publicado")
+        a = age(profile)
+        pieces.append(f"{a} años" if a is not None else "edad no disponible")
+        hand = val(profile, "hand")
+        if hand in ("R", "L"):
+            pieces.append("diestro" if hand == "R" else "zurdo")
+        height = val(profile, "height_cm", "height")
+        if height:
+            pieces.append(f"altura {height}")
+        return f"👤 {name}: " + " | ".join(pieces)
+
+    lines.append(profile_summary(p1, profile1))
+    lines.append(profile_summary(p2, profile2))
+
+    form1, form_status1 = fetch_cito_player_form(api_key, id1, 5)
+    form2, form_status2 = fetch_cito_player_form(api_key, id2, 5)
+    stats1, stats_status1 = fetch_cito_player_stats(api_key, id1)
+    stats2, stats_status2 = fetch_cito_player_stats(api_key, id2)
+
+    def recent_lines(name, form, status):
+        out = [f"📚 Últimos partidos — {name} ({len(form)}/5; {status})"]
+        if not form:
+            out.append("• Historial reciente no disponible; no se completa con datos externos.")
+            return out
+        for match in form[:5]:
+            if not isinstance(match, dict):
+                continue
+            outcome = match.get("result") or match.get("outcome") or "resultado no indicado"
+            opponent = match.get("opponent_name") or match.get("opponent") or "rival no indicado"
+            score = match.get("score") or "marcador no indicado"
+            date = match.get("match_date") or match.get("date") or ""
+            surface = match.get("surface") or ""
+            extra = " | ".join(str(x) for x in (date, surface) if x)
+            out.append(f"• {outcome} vs {opponent} | {score}" + (f" | {extra}" if extra else ""))
+        return out
+
+    lines.extend(["", *recent_lines(p1, form1, form_status1), "", *recent_lines(p2, form2, form_status2)])
+
+    def stats_lines(name, stats):
+        out = [f"🎾 Saque y devolución — {name}"]
+        if not isinstance(stats, dict):
+            out.append("• Estadísticas no disponibles.")
+            return out
+        serving = stats.get("serving_stats") or {}
+        returning = stats.get("return_stats") or {}
+        fields = [
+            ("Primer saque dentro", pct_text(serving, ("first_serve_in_pct", "first_serve_pct", "first_serve_in"))),
+            ("Puntos ganados con primer saque", pct_text(serving, ("first_serve_won_pct", "first_serve_points_won_pct", "first_serve_won"))),
+            ("Puntos ganados con segundo saque", pct_text(serving, ("second_serve_won_pct", "second_serve_points_won_pct", "second_serve_won"))),
+            ("Puntos ganados al resto", pct_text(returning, ("return_points_won_pct", "return_pts_won_pct", "return_points_won"))),
+            ("Juegos de devolución ganados", pct_text(returning, ("return_games_won_pct", "return_games_won"))),
+        ]
+        present = [(label, value) for label, value in fields if value]
+        out.extend([f"• {label}: {value}" for label, value in present] or ["• Cito no entregó porcentajes reconocibles en esta respuesta."])
+        return out
+
+    lines.extend(["", *stats_lines(p1, stats1), *stats_lines(p2, stats2)])
+    h2h, h2h_status = fetch_cito_h2h(api_key, id1, id2)
+    if h2h:
+        lines.append(f"🤝 Enfrentamientos directos: datos Cito disponibles ({h2h_status}).")
+        summary = h2h.get("summary") or h2h.get("record") or h2h.get("head_to_head")
+        if isinstance(summary, dict):
+            lines.append("• " + " | ".join(f"{k}: {v}" for k, v in summary.items() if isinstance(v, (str, int, float))))
+        h2h_rows = _rows(h2h)
+        for match in h2h_rows[:5]:
+            if isinstance(match, dict):
+                detail = " | ".join(str(v) for v in (
+                    match.get("date") or match.get("match_date"),
+                    match.get("winner_name") or match.get("winner"),
+                    match.get("score"),
+                    match.get("tournament_name") or match.get("tournament"),
+                ) if v)
+                if detail:
+                    lines.append("• " + detail)
+    else:
+        lines.append(f"🤝 H2H: no disponible ({h2h_status}); no se asume historial.")
+
+    r1, r2 = rank(profile1), rank(profile2)
+    lines.extend([
+        "",
+        "🧠 LECTURA",
+    ])
+    if isinstance(r1, (int, float)) and isinstance(r2, (int, float)):
+        lines.append(f"• Diferencia de ranking actual: {abs(r1-r2):g} posiciones.")
+    else:
+        lines.append("• No hay dos rankings actuales comparables; no se declara favorito por ranking.")
+    lines.extend([
+        "• No se informa lesión ni estado físico sin un parte verificable.",
+        "• Los porcentajes solo se muestran si Cito los entrega; no se estiman velocidades de saque ni probabilidades.",
+        "⚠️ Informe estadístico, no garantía de resultado.",
+        f"Control de cuota Cito: máximo {MONTHLY_CALL_LIMIT} consultas facturables/mes y {DAILY_CALL_LIMIT}/día; caché persistente activada.",
+    ])
+    save_cito_cache()
     send_telegram("\n".join(lines))
 
 
