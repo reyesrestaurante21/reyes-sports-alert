@@ -221,8 +221,14 @@ def tennis_report():
 
     published = 0
     inspected = 0
-    # Control de consumo API: inspecciona una muestra acotada; solo publica análisis completos.
-    for start_time, item, p1name, p2name in upcoming[:8]:
+    # Control de consumo API: toma hasta ocho cruces repartidos durante el día,
+    # para no concentrar la muestra únicamente en los primeros horarios.
+    if len(upcoming) <= 8:
+        candidates = upcoming
+    else:
+        indexes = sorted({round(i * (len(upcoming) - 1) / 7) for i in range(8)})
+        candidates = [upcoming[i] for i in indexes]
+    for start_time, item, p1name, p2name in candidates:
         inspected += 1
         data, status = fetch_daily_matchup_analysis(
             os.getenv("TENNIS_RAPIDAPI_KEY"), p1name, p2name, max_recent=5
