@@ -403,12 +403,70 @@ def tennis_report():
                 evidence.append(f"{stat_label}: {under_value:.1f}% vs {fav_value:.1f}%")
         if h2h:
             evidence.append(f"H2H registrado: {len(h2h)} partidos")
+            for row in h2h[:5]:
+                detail = " | ".join(str(v) for v in (
+                    row.get("date"), row.get("winner"), row.get("loser"),
+                    row.get("score"), row.get("tournament")
+                ) if v)
+                if detail:
+                    evidence.append(f"H2H: {detail}")
+        schedule_info = data.get("schedule_enrichment") or {}
+        if schedule_info.get("h2h_matches") is not None:
+            evidence.append(
+                f"Resumen H2H RapidAPI: {schedule_info.get('h2h_p1_wins', 'ND')} - "
+                f"{schedule_info.get('h2h_p2_wins', 'ND')} en "
+                f"{schedule_info.get('h2h_matches')} cruces"
+            )
+        odd_key = "odds_p1" if underdog_side == "p1" else "odds_p2"
+        if schedule_info.get(odd_key) is not None:
+            evidence.append(f"Cuota prepartido RapidAPI del posible ganador: {schedule_info[odd_key]}")
+        if schedule_info.get("bookmaker"):
+            evidence.append(f"Casa de apuestas indicada por RapidAPI: {schedule_info['bookmaker']}")
+        for label, player_data in (("No favorito", underdog_data), ("Favorito", favorite_data)):
+            for recent_match in player_data["recent"][:5]:
+                detail = " | ".join(str(v) for v in (
+                    recent_match.get("date"), recent_match.get("outcome"),
+                    recent_match.get("opponent"), recent_match.get("score"),
+                    recent_match.get("tournament"), recent_match.get("surface")
+                ) if v)
+                if detail:
+                    evidence.append(f"{label} reciente: {detail}")
         if elo_key:
             evidence.append(f"Live Tennis {elo_key}: {under_elo[elo_key]:.0f} vs {fav_elo[elo_key]:.0f}")
         if underdog_data["physical_flags"]:
             evidence.append("Advertencia: retiro/abandono documentado en su historial reciente")
         live_profile = match["p1_live"] if underdog_side == "p1" else match["p2_live"]
         fav_profile = match["p2_live"] if underdog_side == "p1" else match["p1_live"]
+
+        def birth_date(profile):
+            if not isinstance(profile, dict):
+                return None
+            keys = {"date_of_birth", "dateofbirth", "birth_date", "birthdate", "dob"}
+            def walk(value):
+                if isinstance(value, dict):
+                    for k, v in value.items():
+                        if str(k).replace("-", "_").lower() in keys and isinstance(v, str):
+                            try:
+                                return datetime.fromisoformat(v[:10]).date()
+                            except ValueError:
+                                pass
+                        found = walk(v)
+                        if found:
+                            return found
+                elif isinstance(value, list):
+                    for item in value:
+                        found = walk(item)
+                        if found:
+                            return found
+                return None
+            return walk(profile)
+
+        born_under = birth_date(live_profile)
+        born_fav = birth_date(fav_profile)
+        if born_under and born_fav:
+            age_under = today.year - born_under.year - ((today.month, today.day) < (born_under.month, born_under.day))
+            age_fav = today.year - born_fav.year - ((today.month, today.day) < (born_fav.month, born_fav.day))
+            evidence.append(f"Edad verificada: {age_under} vs {age_fav} años")
         hand_underdog = (live_profile or {}).get("hand")
         hand_favorite = (fav_profile or {}).get("hand")
         back_underdog = (live_profile or {}).get("backhand")
