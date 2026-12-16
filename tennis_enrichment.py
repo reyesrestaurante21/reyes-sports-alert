@@ -365,13 +365,10 @@ def fetch_daily_matchup_analysis(api_key, player1_name, player2_name, max_recent
         if not player:
             return None
         tour, player_id = player["tour"], player["id"]
-        profile_payload = request_json(
-            f"{BASE_URL}/tennis/v2/{tour}/player/profile/{player_id}",
-            {"include": "ranking,country"}
-        )
-        profile = profile_payload.get("data") if isinstance(profile_payload, dict) else None
-        if not isinstance(profile, dict):
-            profile = {}
+        # Ranking, mano y perfil se obtienen de Live Tennis FREE.
+        # Omitimos el perfil duplicado de RapidAPI para reservar cuota para
+        # resultados recientes y estadísticas de saque/devolución.
+        profile = {}
 
         past_payload = request_json(
             f"{BASE_URL}/tennis/v2/{tour}/player/past-matches/{player_id}",
