@@ -46,7 +46,7 @@ jobs:
           REPORT_MODE: tennis
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          DISABLE_LIVE_TENNIS: "true"
+          DISABLE_LIVE_TENNIS: "false"
           TENNIS_RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           CITOAPI_KEY: ${{ secrets.CITOAPI_KEY }}
           SPORTSTATSAPI_KEY: ${{ secrets.SPORTSTATSAPI_KEY }}
