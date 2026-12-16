@@ -301,22 +301,23 @@ def fetch_daily_matchup_analysis(api_key, player1_name, player2_name, max_recent
                 a, b = match.get("player1") or {}, match.get("player2") or {}
                 aid, bid = a.get("id"), b.get("id")
                 winner_id = match.get("match_winner")
-                if winner_id is None:
-                    winner_id = aid
                 if str(player_id) == str(aid):
-                    opponent, won, stat_side = b.get("name"), str(winner_id) == str(player_id), 1
+                    opponent, stat_side = b.get("name"), 1
                 elif str(player_id) == str(bid):
-                    opponent, won, stat_side = a.get("name"), str(winner_id) == str(player_id), 2
+                    opponent, stat_side = a.get("name"), 2
                 else:
                     continue
                 tournament = match.get("tournament") or {}
                 court = tournament.get("court") if isinstance(tournament, dict) else None
                 round_info = match.get("round") or {}
                 stat = match.get("stat") or match.get("stats") or {}
+                outcome = None
+                if winner_id is not None:
+                    outcome = "V" if str(winner_id) == str(player_id) else "D"
                 recent.append({
                     "date": match.get("date"), "opponent": opponent,
                     "score": match.get("result") or match.get("score"),
-                    "outcome": "V" if won else "D",
+                    "outcome": outcome,
                     "tournament": tournament.get("name") if isinstance(tournament, dict) else None,
                     "surface": court.get("name") if isinstance(court, dict) else court,
                     "round": round_info.get("name") if isinstance(round_info, dict) else None,
