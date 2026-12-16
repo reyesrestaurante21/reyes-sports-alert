@@ -170,14 +170,13 @@ def tennis_report_fallback():
         send_telegram("\n".join(lines))
         return
 
-    # Máximo dos análisis detallados por ejecución para proteger las cuotas FREE.
-    analysed = 0
+    # Límite independiente por proveedor para proteger cada cuota FREE.
+    analysed = {"RapidAPI": 0, "Cito": 0, "SportStatsAPI": 0}
     rapid_key = os.getenv("TENNIS_RAPIDAPI_KEY")
     cito_key = os.getenv("CITOAPI_KEY")
 
     def show_recent(label, recent, provider):
         if not isinstance(recent, list) or not recent:
-            lines.append(f"📚 Últimos partidos de {label}: no disponibles en {provider}.")
             return 0
         wins = losses = 0
         lines.append(f"📚 Últimos partidos de {label} ({provider}, hasta 5):")
@@ -205,18 +204,19 @@ def tennis_report_fallback():
         return wins + losses
 
     for item in candidates:
-        if analysed >= 2:
-            break
         p1, p2, source = item["p1"], item["p2"], item["source"]
+        if analysed.get(source, 0) >= 2:
+            continue
         start = item.get("start")
-        when = start.strftime("%H:%M") if start else "hora no disponible"
-        lines.extend([
-            "━━━━━━━━━━━━━━━━",
-            f"⚔️ {p1} vs {p2}",
-            f"🕒 {when} | {item.get('tournament') or 'torneo no confirmado'}",
-            f"🏟️ {item.get('tour') or 'tour no indicado'} | {item.get('surface') or 'superficie no indicada'}",
-            f"📡 Calendario y fuente de datos: {source}",
-        ])
+        lines.extend(["━━━━━━━━━━━━━━━━", f"⚔️ {p1} vs {p2}"])
+        if start and hasattr(start, "strftime"):
+            lines.append(f"🕒 {start.strftime('%H:%M')} | Hora Ecuador")
+        if item.get("tournament"):
+            lines.append(f"🏆 {item['tournament']}")
+        tour_surface = [str(value) for value in (item.get("tour"), item.get("surface")) if value]
+        if tour_surface:
+            lines.append("🏟️ " + " | ".join(tour_surface))
+        lines.append(f"📡 Fuente independiente: {source}")
 
         if source == "RapidAPI":
             data, status = fetch_daily_matchup_analysis(
@@ -256,16 +256,15 @@ def tennis_report_fallback():
                 if player_id:
                     form, form_status = fetch_cito_player_form(cito_key, player_id, limit=5)
                     show_recent(label, form, "Cito")
-                    lines.append(f"Estado de perfil/formulario Cito: {profile_status} / {form_status}.")
-                else:
-                    lines.append(f"📚 Historial de {label}: no disponible en Cito ({profile_status}).")
+                    # Solo se imprimen datos devueltos por Cito; los estados y
+                    # campos ausentes no se convierten en estadísticas del jugador.
 
         else:
             lines.append(
                 "ℹ️ SportStatsAPI confirma este cruce en su calendario, "
                 "pero no se atribuyen estadísticas de otras fuentes."
             )
-        analysed += 1
+        analysed[source] = analysed.get(source, 0) + 1
 
     lines.extend([
         "",
@@ -278,8 +277,9 @@ def tennis_report_fallback():
     send_telegram("\n".join(lines))
 
 def tennis_report():
-    if os.getenv("DISABLE_LIVE_TENNIS", "true").lower() in ("1", "true", "yes", "on"):
-        return tennis_report_fallback()
+    # Modo estricto: cada proveedor conserva su propio calendario y sus datos.
+    # No se ejecuta el flujo heredado que cruzaba calendarios entre APIs.
+    return tennis_report_fallback()
 
     if not TENNIS_KEY:
         raise RuntimeError("Falta LIVE_TENNIS_API_KEY.")
