@@ -30,6 +30,7 @@ jobs:
           path: |
             .cache/tennis_player_profiles.json
             .cache/cito_player_data.json
+            .cache/acesapi_cache.json
           key: tennis-player-cache-${{ github.run_id }}
           restore-keys: |
             tennis-player-cache-
@@ -49,6 +50,7 @@ jobs:
           DISABLE_LIVE_TENNIS: "false"
           TENNIS_RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           CITOAPI_KEY: ${{ secrets.CITOAPI_KEY }}
+          ACESAPI_API_KEY: ${{ secrets.ACESAPI_API_KEY }}
           SPORTSTATSAPI_KEY: ${{ secrets.SPORTSTATSAPI_KEY }}
           # Máximo 5 perfiles nuevos por revisión; 15 al día como tope.
           TENNIS_PROFILE_RUN_LIMIT: 5
