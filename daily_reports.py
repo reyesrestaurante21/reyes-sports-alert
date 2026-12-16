@@ -435,7 +435,7 @@ def tennis_report():
                 f"{schedule_info.get('h2h_p2_wins', 'ND')} en "
                 f"{schedule_info.get('h2h_matches')} cruces"
             )
-        odd_key = "odds_p1" if underdog_side == "p1" else "odds_p2"
+        odd_key = "odds_p1" if selected_side == "p1" else "odds_p2"
         if schedule_info.get(odd_key) is not None:
             evidence.append(f"Cuota prepartido RapidAPI del posible ganador: {schedule_info[odd_key]}")
         if schedule_info.get("bookmaker"):
@@ -451,8 +451,8 @@ def tennis_report():
                     evidence.append(f"{label} reciente: {detail}")
         if elo_key:
             evidence.append(f"Live Tennis {elo_key}: {under_elo[elo_key]:.0f} vs {fav_elo[elo_key]:.0f}")
-        if underdog_data["physical_flags"]:
-            evidence.append("Advertencia: retiro/abandono documentado en su historial reciente")
+        if selected_data["physical_flags"]:
+            evidence.append("Advertencia: retiro/abandono documentado del posible ganador en su historial reciente")
         live_profile = match["p1_live"] if underdog_side == "p1" else match["p2_live"]
         fav_profile = match["p2_live"] if underdog_side == "p1" else match["p1_live"]
 
@@ -533,14 +533,14 @@ def tennis_report():
                 f"(diferencia: {match['difference']})"
             )
             lines.append(f"🕒 {match['start'].strftime('%H:%M')} | Superficie: {item.get('surface') or 'no indicada'}")
-            lines.append("🔎 Lo que favorece la sorpresa:")
+            lines.append("🔎 Evidencia comparativa a favor de la selección:")
             lines.extend("• " + value for value in match["evidence"])
             if match["score"] >= 0.20:
                 reading = "Señal estadística favorable"
             elif match["score"] >= 0.05:
                 reading = "Señal estadística moderada"
             else:
-                reading = "Señal ajustada; sorpresa posible, pero frágil"
+                reading = "Ventaja pequeña; revisar con cautela"
             lines.append(f"🧠 Lectura: {reading}.")
             if match["selected_data"]["physical_flags"]:
                 lines.append("⚠️ Revisar la advertencia física documentada antes de considerar esta selección.")
