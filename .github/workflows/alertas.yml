@@ -34,7 +34,7 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Validar sintaxis Python
-        run: python -m py_compile bot.py tennis_cache.py
+        run: python -m py_compile bot.py tennis_cache.py tennis_enrichment.py
 
       - name: Ejecutar bot
         run: python bot.py
@@ -42,6 +42,7 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           LIVE_TENNIS_API_KEY: ${{ secrets.LIVE_TENNIS_API_KEY }}
+          TENNIS_RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           TENNIS_PROFILE_RUN_LIMIT: 2
 
       - name: Save shared tennis player cache
