@@ -6,13 +6,6 @@ concurrency:
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "bot.py"
-      - "tennis_enrichment.py"
-      - "tennis_cache.py"
-      - ".github/workflows/alertas.yml"
   schedule:
     - cron: "0 * * * *"
 
