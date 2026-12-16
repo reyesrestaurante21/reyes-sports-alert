@@ -372,12 +372,30 @@ def tennis_report():
             continue
         total_weight = sum(weights)
         score = sum(v * w for v, w in zip(factors, weights)) / total_weight
-        if score < -0.03:
+        # Si la evidencia favorece al jugador mejor rankeado, se selecciona a él.
+        # Si favorece al de peor ranking, se selecciona al no favorito.
+        # Los cruces sin ventaja estadística clara se descartan.
+        if abs(score) < 0.03:
             continue
+        if score >= 0:
+            selected_side = underdog_side
+            selected_name = match["underdog"]
+            selected_rank = match["underdog_rank"]
+            opponent_name = match["favorite"]
+            opponent_rank = match["favorite_rank"]
+            selected_data, opponent_data = underdog_data, favorite_data
+        else:
+            selected_side = "p2" if underdog_side == "p1" else "p1"
+            selected_name = match["favorite"]
+            selected_rank = match["favorite_rank"]
+            opponent_name = match["underdog"]
+            opponent_rank = match["underdog_rank"]
+            selected_data, opponent_data = favorite_data, underdog_data
+        selected_score = abs(score)
 
-        # Un abandono documentado reciente es una advertencia, no un diagnóstico.
-        if underdog_data["physical_flags"] and not favorite_data["physical_flags"]:
-            score -= 0.08
+        # Un abandono documentado reciente del jugador seleccionado es advertencia.
+        if selected_data["physical_flags"] and not opponent_data["physical_flags"]:
+            selected_score = max(0, selected_score - 0.08)
 
         evidence = []
         evidence.append(
@@ -480,8 +498,11 @@ def tennis_report():
                 " vs " + ("zurdo" if hand_favorite == "L" else "diestro")
             )
         picks.append({
-            **match, "score": score, "evidence": evidence,
-            "underdog_data": underdog_data, "favorite_data": favorite_data,
+            **match, "score": selected_score, "evidence": evidence,
+            "selected_side": selected_side, "selected_name": selected_name,
+            "selected_rank": selected_rank, "opponent_name": opponent_name,
+            "opponent_rank": opponent_rank, "selected_data": selected_data,
+            "opponent_data": opponent_data,
         })
 
     picks.sort(key=lambda x: x["score"], reverse=True)
@@ -503,12 +524,12 @@ def tennis_report():
         for index, match in enumerate(picks, 1):
             item = match["item"]
             lines.append("━━━━━━━━━━━━━━━━")
-            lines.append(f"🏆 POSIBLE GANADOR {index}: {match['underdog']}")
+            lines.append(f"🏆 POSIBLE GANADOR {index}: {match['selected_name']}")
             lines.append(
-                f"⚔️ vs {match['favorite']} | {item.get('tournament') or 'Torneo no indicado'}"
+                f"⚔️ vs {match['opponent_name']} | {item.get('tournament') or 'Torneo no indicado'}"
             )
             lines.append(
-                f"📊 Ranking: #{int(match['underdog_rank'])} vs #{int(match['favorite_rank'])} "
+                f"📊 Ranking: #{int(match['selected_rank'])} vs #{int(match['opponent_rank'])} "
                 f"(diferencia: {match['difference']})"
             )
             lines.append(f"🕒 {match['start'].strftime('%H:%M')} | Superficie: {item.get('surface') or 'no indicada'}")
@@ -521,7 +542,7 @@ def tennis_report():
             else:
                 reading = "Señal ajustada; sorpresa posible, pero frágil"
             lines.append(f"🧠 Lectura: {reading}.")
-            if match["underdog_data"]["physical_flags"]:
+            if match["selected_data"]["physical_flags"]:
                 lines.append("⚠️ Revisar la advertencia física documentada antes de considerar esta selección.")
             lines.append("")
 
