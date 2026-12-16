@@ -106,7 +106,87 @@ def parse_time(value):
         return None
 
 
+def tennis_report_fallback():
+    """Cito-first schedule report; SportStatsAPI is fallback only. No fabricated picks."""
+    today = datetime.now(ECUADOR).date()
+    cito_rows, cito_status = fetch_cito_upcoming(
+        os.getenv("CITOAPI_KEY"), today, limit=100
+    )
+    source = "Cito API"
+    selected = cito_rows or []
+    sportstats_status = "no consultada (Cito devolvió partidos)"
+    if not selected:
+        sportstats_rows, sportstats_status = fetch_sportstats_matches(
+            os.getenv("SPORTSTATSAPI_KEY"), today
+        )
+        if sportstats_rows:
+            selected = sportstats_rows
+            source = "SportStatsAPI (respaldo)"
+        else:
+            source = "sin calendario disponible"
+
+    def get_start(item):
+        value = item.get("start_local") or item.get("start_at") or item.get("scheduled_at")
+        if hasattr(value, "astimezone"):
+            return value
+        return parse_time(value)
+
+    scheduled = []
+    seen = set()
+    for item in selected:
+        if not isinstance(item, dict):
+            continue
+        p1 = item.get("player1") or ""
+        p2 = item.get("player2") or ""
+        start = get_start(item)
+        if not p1 or not p2 or not start or start.date() != today:
+            continue
+        status = str(item.get("status") or "").lower()
+        if any(word in status for word in ("finished", "completed", "cancelled", "retired")):
+            continue
+        key = tuple(sorted(("".join(ch.lower() for ch in str(p1) if ch.isalnum()),
+                            "".join(ch.lower() for ch in str(p2) if ch.isalnum()))))
+        if not all(key) or key in seen:
+            continue
+        seen.add(key)
+        scheduled.append((start, item, p1, p2))
+    scheduled.sort(key=lambda row: row[0])
+
+    lines = [
+        "🎾 REYES SPORALERT — CALENDARIO Y RESPALDO",
+        f"📅 {today.isoformat()} | Hora de Ecuador",
+        f"Fuente principal: Cito API ({cito_status})",
+        f"Fuente de respaldo: SportStatsAPI ({sportstats_status})",
+        f"Calendario utilizado: {source}",
+        f"Partidos programados encontrados: {len(scheduled)}",
+        "",
+    ]
+    if not scheduled:
+        lines.append("⚠️ Ninguna fuente gratuita devolvió partidos verificables para hoy.")
+    else:
+        for start, item, p1, p2 in scheduled:
+            tournament = item.get("tournament") or item.get("tournament_name") or "Torneo no indicado"
+            tour = item.get("tour") or item.get("circuit") or ""
+            surface = item.get("surface") or "superficie no indicada"
+            round_name = item.get("round") or ""
+            details = " | ".join(str(x) for x in (tour, surface, round_name) if x)
+            lines.append(f"🕒 {start.strftime('%H:%M')} — {p1} vs {p2}")
+            lines.append(f"🏆 {tournament}" + (f" | {details}" if details else ""))
+            lines.append("")
+    lines.extend([
+        "Live Tennis está temporalmente desactivada para proteger su cuota.",
+        "Cito y SportStatsAPI en sus planes gratuitos aportan calendario/resultados; no se presentan como proveedores de estadísticas avanzadas, rankings, lesiones ni puntos en vivo.",
+        "No se emiten posibles ganadores sin datos comparables verificados.",
+    ])
+    if source == "SportStatsAPI (respaldo)":
+        lines.append("Data: SportStatsAPI — https://sportstatsapi.com")
+    send_telegram("\n".join(lines))
+
+
 def tennis_report():
+    if os.getenv("DISABLE_LIVE_TENNIS", "true").lower() in ("1", "true", "yes", "on"):
+        return tennis_report_fallback()
+
     if not TENNIS_KEY:
         raise RuntimeError("Falta LIVE_TENNIS_API_KEY.")
 
