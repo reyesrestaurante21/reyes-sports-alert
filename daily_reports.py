@@ -142,6 +142,10 @@ def tennis_report():
         country = profile.get("countryAcr") or (profile.get("country") or {}).get("acronym")
         hand = info.get("plays")
         height = info.get("height") or profile.get("height")
+        try:
+            height_value = float(str(height).replace(",", ".")) if height is not None else None
+        except (TypeError, ValueError):
+            height_value = None
         status = profile.get("playerStatus")
         physical_signals = []
         for m in recent:
@@ -156,8 +160,8 @@ def tennis_report():
             profile_lines.append(f"País: {country}")
         if hand:
             profile_lines.append(f"Mano: {hand}")
-        if number(height):
-            profile_lines.append(f"Altura: {height} cm")
+        if height_value is not None and height_value > 0:
+            profile_lines.append(f"Altura: {height_value:g} cm")
         if status:
             profile_lines.append(f"Estado competitivo registrado: {status}")
         profile_lines.append(
