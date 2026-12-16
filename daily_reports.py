@@ -159,6 +159,21 @@ def tennis_report_fallback():
                 "start": parse_time(item.get("start_at")),
             })
 
+    # Regla estricta: Telegram solo muestra partidos con hora confirmada
+    # y comienzo futuro según la hora local de Ecuador. Se excluyen los ya
+    # iniciados/finalizados y también los que no traen hora verificable.
+    now_ec = datetime.now(ECUADOR)
+    before_filter = len(candidates)
+    candidates = [
+        candidate for candidate in candidates
+        if candidate.get("start") is not None and candidate["start"] > now_ec
+    ]
+    excluded_count = before_filter - len(candidates)
+    lines.append(
+        f"🛡️ Filtro horario: {len(candidates)} partidos futuros; "
+        f"{excluded_count} excluidos por estar iniciados, finalizados o sin hora verificable."
+    )
+
     source_order = {"RapidAPI": 0, "Cito": 1, "SportStatsAPI": 2}
 
     def has_verified_market_odds(candidate):
@@ -223,8 +238,8 @@ def tennis_report_fallback():
     if not candidates:
         lines.extend([
             "",
-            "⚠️ Ninguna fuente gratuita entregó cruces verificables para hoy.",
-            "No se generan selecciones ni estadísticas inventadas.",
+            "⚠️ No quedan partidos futuros con hora verificable para hoy.",
+            "Los encuentros ya iniciados/finalizados y los horarios desconocidos se excluyen. No se generan selecciones ni estadísticas inventadas.",
         ])
         save_cito_cache()
         send_telegram("\n".join(lines))
@@ -510,7 +525,7 @@ def tennis_report():
         if not isinstance(item, dict) or str(item.get("status") or "").lower() != "scheduled":
             continue
         start_time = parse_time(item.get("start_time"))
-        if not start_time or start_time.date() != today:
+        if not start_time or start_time.date() != today or start_time <= datetime.now(ECUADOR):
             continue
         p1 = str(item.get("player1_name") or "").strip()
         p2 = str(item.get("player2_name") or "").strip()
