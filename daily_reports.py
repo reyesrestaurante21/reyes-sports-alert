@@ -179,14 +179,9 @@ def tennis_report():
             parts.append("zurdo")
         return parts
 
-    # Live Tennis es la base del universo de partidos y de los rankings.
-    # Se revisan cruces repartidos por toda la jornada, aprovechando la caché
-    # y el presupuesto FREE de perfiles (máximo 65 perfiles nuevos al día).
-    if len(upcoming) <= 8:
-        profile_candidates = upcoming
-    else:
-        indexes = sorted({round(i * (len(upcoming) - 1) / 7) for i in range(8)})
-        profile_candidates = [upcoming[i] for i in indexes]
+    # No muestrear: recorrer todos los partidos del calendario.
+    # La caché y el presupuesto compartido limitan solo perfiles nuevos.
+    profile_candidates = upcoming
 
     live_profiles = {}
     profile_calls = 0
