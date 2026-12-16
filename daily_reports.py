@@ -316,8 +316,12 @@ def tennis_report():
                 h2h_text = extra.get("h2h")
                 if h2h_text:
                     lines.append(f"🤝 H2H: {h2h_text}")
-                elif extra.get("h2h_matches") is not None:
-                    lines.append(f"🤝 H2H: {extra.get('h2h_matches')} partidos | {extra.get('h2h_p1_wins', 0)}-{extra.get('h2h_p2_wins', 0)}")
+                elif isinstance(extra.get("h2h_matches"), (int, float)):
+                    h1, h2 = extra.get("h2h_p1_wins"), extra.get("h2h_p2_wins")
+                    if isinstance(h1, (int, float)) and isinstance(h2, (int, float)):
+                        lines.append(f"🤝 H2H: {extra['h2h_matches']} partidos | {player1} {h1} - {player2} {h2}")
+                    else:
+                        lines.append(f"🤝 H2H: {extra['h2h_matches']} partidos registrados")
                 if stats1 or stats2:
                     stat_fields = (
                         ("Aces", "aces", False),
