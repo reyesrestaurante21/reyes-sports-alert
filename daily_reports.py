@@ -1,6 +1,7 @@
 import os
 import sys
 import requests
+import time
 from tennis_cache import get_cached_profile
 from tennis_enrichment import fetch_daily_matchup_analysis
 from datetime import datetime, timezone
@@ -36,8 +37,21 @@ def send_telegram(message):
         # Telegram permite hasta 4096 caracteres; dejamos margen.
         chunks = [message[i:i + 3900] for i in range(0, len(message), 3900)] or [message]
         for chunk in chunks:
-            response = requests.post(url, json={"chat_id": chat_id, "text": chunk}, timeout=TIMEOUT)
-            response.raise_for_status()
+            last_error = None
+            for attempt in range(3):
+                try:
+                    response = requests.post(
+                        url, json={"chat_id": chat_id, "text": chunk}, timeout=TIMEOUT
+                    )
+                    response.raise_for_status()
+                    last_error = None
+                    break
+                except (requests.Timeout, requests.ConnectionError) as exc:
+                    last_error = exc
+                    if attempt < 2:
+                        time.sleep(2 * (attempt + 1))
+            if last_error:
+                raise last_error
 
 
 def rows(payload):
