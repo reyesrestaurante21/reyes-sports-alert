@@ -484,7 +484,14 @@ def tennis_report():
         if born_under and born_fav:
             age_under = today.year - born_under.year - ((today.month, today.day) < (born_under.month, born_under.day))
             age_fav = today.year - born_fav.year - ((today.month, today.day) < (born_fav.month, born_fav.day))
-            evidence.append(f"Edad verificada: {age_under} vs {age_fav} años")
+            selected_age, opponent_age = (
+                (age_under, age_fav) if selected_side == underdog_side
+                else (age_fav, age_under)
+            )
+            evidence.append(
+                f"Edad verificada: {selected_name} {selected_age} años vs "
+                f"{opponent_name} {opponent_age} años"
+            )
         hand_underdog = (live_profile or {}).get("hand")
         hand_favorite = (fav_profile or {}).get("hand")
         back_underdog = (live_profile or {}).get("backhand")
@@ -510,7 +517,8 @@ def tennis_report():
     lines = [
         "🎾 REYES SPORALERT — POSIBLES GANADORES",
         f"📅 {today.isoformat()} | Hora de Ecuador",
-        f"Partidos en calendario: {len(upcoming)} | Cruces revisados: {len(profile_candidates)} | Con ranking comparable: {len(ranked_matchups)}",
+        f"Partidos en calendario: {len(upcoming)} | Con perfiles/rankings comparables: {len(ranked_matchups)}",
+        f"Análisis RapidAPI recibido: {len(deep_data)} | Selecciones con evidencia: {len(picks)} | Perfiles Live Tennis nuevos: {profile_calls}",
         f"Fuentes de calendario: Live Tennis + RapidAPI ({rapid_schedule_status}).",
         "Cada partido se presenta una sola vez; solo se muestran datos que las fuentes devolvieron.",
         ""
