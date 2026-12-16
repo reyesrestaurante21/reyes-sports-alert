@@ -5,6 +5,9 @@ from zoneinfo import ZoneInfo
 
 from cito_enrichment import fetch_cito_upcoming
 
+if not os.getenv("CITOAPI_KEY"):
+    raise SystemExit("Falta el secreto CITOAPI_KEY en GitHub Actions.")
+
 today = datetime.now(ZoneInfo("America/Guayaquil")).date()
 matches, status = fetch_cito_upcoming(os.getenv("CITOAPI_KEY"), today, limit=10)
 print(f"Cito API: {status}")
