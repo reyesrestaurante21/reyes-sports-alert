@@ -23,6 +23,8 @@ def _rows(payload):
     rows = payload.get("items")
     if not isinstance(rows, list):
         rows = payload.get("data")
+    if not isinstance(rows, list):
+        rows = payload.get("matches")
     return rows if isinstance(rows, list) else []
 
 
