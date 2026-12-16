@@ -132,3 +132,169 @@ def find_cito_match(matches, player1_name, player2_name):
         ):
             matches_found.append(item)
     return matches_found[0] if len(matches_found) == 1 else None
+
+
+# Persistent Cito enrichment cache. Search/form/stats/H2H count against FREE quota;
+# player bios and upcoming feeds are documented as exempt.
+CACHE_PATH = ".cache/cito_player_data.json"
+MONTHLY_CALL_LIMIT = 350
+DAILY_CALL_LIMIT = 20
+
+
+def _cache_load():
+    import json
+    try:
+        with open(CACHE_PATH, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        if not isinstance(data, dict):
+            raise ValueError("cache inválida")
+    except (OSError, ValueError, TypeError):
+        data = {}
+    now = datetime.now(timezone.utc)
+    month = now.strftime("%Y-%m")
+    day = now.date().isoformat()
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    if usage.get("month") != month:
+        usage = {"month": month, "calls": 0, "day": day, "day_calls": 0}
+    elif usage.get("day") != day:
+        usage.update({"day": day, "day_calls": 0})
+    data["usage"] = usage
+    data.setdefault("players", {})
+    data.setdefault("forms", {})
+    data.setdefault("stats", {})
+    data.setdefault("h2h", {})
+    return data
+
+
+_CACHE = _cache_load()
+
+
+def save_cito_cache():
+    import json
+    import tempfile
+    import os
+    os.makedirs(os.path.dirname(CACHE_PATH), exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(prefix="cito-", suffix=".json", dir=os.path.dirname(CACHE_PATH))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(_CACHE, handle, ensure_ascii=False, separators=(",", ":"))
+        os.replace(temp_path, CACHE_PATH)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+def _cito_get(api_key, path, params=None, cache_group=None, cache_key=None, ttl_hours=24, exempt=False):
+    """GET with persistent cache and hard monthly/daily FREE-plan call ceilings."""
+    if not api_key:
+        return None, "sin clave"
+    now = datetime.now(timezone.utc)
+    bucket = _CACHE.get(cache_group, {}) if cache_group else {}
+    entry = bucket.get(str(cache_key)) if cache_group else None
+    if isinstance(entry, dict):
+        try:
+            saved = datetime.fromisoformat(entry.get("saved_at", "").replace("Z", "+00:00"))
+            if saved.tzinfo is None:
+                saved = saved.replace(tzinfo=timezone.utc)
+            if now - saved < __import__("datetime").timedelta(hours=ttl_hours):
+                return entry.get("data"), "caché"
+        except (TypeError, ValueError):
+            pass
+
+    usage = _CACHE["usage"]
+    if not exempt and (int(usage.get("calls", 0)) >= MONTHLY_CALL_LIMIT or int(usage.get("day_calls", 0)) >= DAILY_CALL_LIMIT):
+        return None, "presupuesto FREE protegido"
+    try:
+        response = requests.get(
+            f"{BASE_URL}/{path.lstrip('/')}",
+            headers={"x-api-key": api_key},
+            params=params or {},
+            timeout=TIMEOUT,
+        )
+        if response.status_code == 429:
+            return None, "límite Cito 429; sin reintentos"
+        if response.status_code in (401, 403):
+            return None, f"credenciales rechazadas HTTP {response.status_code}"
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get("success") is False:
+            return None, "respuesta Cito no válida"
+        if not exempt:
+            usage["calls"] = int(usage.get("calls", 0)) + 1
+            usage["day_calls"] = int(usage.get("day_calls", 0)) + 1
+        if cache_group:
+            _CACHE.setdefault(cache_group, {})[str(cache_key)] = {
+                "saved_at": now.isoformat(),
+                "data": payload,
+            }
+        save_cito_cache()
+        return payload, "actualizado"
+    except requests.RequestException as exc:
+        return None, f"error de red ({type(exc).__name__})"
+    except (ValueError, TypeError):
+        return None, "JSON inválido"
+
+
+def _payload_player(payload):
+    if not isinstance(payload, dict):
+        return None
+    for key in ("player", "data"):
+        value = payload.get(key)
+        if isinstance(value, dict):
+            return value
+    return payload
+
+
+def fetch_cito_player(api_key, name):
+    """Resolve exact player name, then fetch exempt player bio/profile."""
+    search, search_status = _cito_get(
+        api_key, "players/search", {"q": name, "limit": 10, "page": 1},
+        "players", _norm_name(name), ttl_hours=720,
+    )
+    if not search:
+        return None, None, search_status
+    candidates = _rows(search)
+    exact = [p for p in candidates if isinstance(p, dict) and _norm_name(p.get("full_name") or p.get("name")) == _norm_name(name)]
+    if len(exact) != 1:
+        return None, None, "nombre sin coincidencia exacta única"
+    player_id = exact[0].get("id") or exact[0].get("player_id")
+    if not player_id:
+        return None, None, "Cito no devolvió ID de jugador"
+    profile_payload, profile_status = _cito_get(
+        api_key, f"players/{player_id}", cache_group="players",
+        cache_key=player_id, ttl_hours=168, exempt=True,
+    )
+    profile = _payload_player(profile_payload)
+    if not isinstance(profile, dict):
+        return str(player_id), None, profile_status
+    return str(player_id), profile, "perfil " + profile_status
+
+
+def fetch_cito_player_form(api_key, player_id, limit=5):
+    payload, status = _cito_get(
+        api_key, f"players/{player_id}/form", {"limit": max(1, min(int(limit), 5))},
+        "forms", player_id, ttl_hours=24,
+    )
+    if not payload:
+        return [], status
+    return _rows(payload), status
+
+
+def fetch_cito_player_stats(api_key, player_id):
+    payload, status = _cito_get(
+        api_key, f"players/{player_id}/stats", None,
+        "stats", player_id, ttl_hours=168,
+    )
+    if not payload:
+        return None, status
+    return _payload_player(payload), status
+
+
+def fetch_cito_h2h(api_key, player1_id, player2_id):
+    key = ",".join(sorted((str(player1_id), str(player2_id))))
+    payload, status = _cito_get(
+        api_key, "h2h", {"players": key}, "h2h", key, ttl_hours=168,
+    )
+    if not payload:
+        return None, status
+    return payload, status
