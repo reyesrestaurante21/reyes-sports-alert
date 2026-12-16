@@ -52,7 +52,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           LIVE_TENNIS_API_KEY: ${{ secrets.LIVE_TENNIS_API_KEY }}
           TENNIS_RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
-          TENNIS_PROFILE_RUN_LIMIT: 12
+          TENNIS_PROFILE_RUN_LIMIT: 65
 
       - name: Save shared tennis player cache
         if: always()
