@@ -134,6 +134,9 @@ def tennis_report_fallback():
                 "source": "RapidAPI", "p1": p1, "p2": p2,
                 "tour": item.get("tour"), "surface": None,
                 "tournament": None, "start": None,
+                "odds_p1": item.get("odds_p1"),
+                "odds_p2": item.get("odds_p2"),
+                "bookmaker": item.get("bookmaker"),
             })
     for item in cito:
         p1, p2 = item.get("player1"), item.get("player2")
@@ -162,6 +165,36 @@ def tennis_report_fallback():
         x["start"] or datetime.max.replace(tzinfo=ECUADOR)
     ))
     lines.append(f"Partidos independientes encontrados: {len(candidates)}")
+
+    # Mostrar cuotas reales recibidas del calendario RapidAPI. Esto es una
+    # referencia de mercado, no una recomendación: no se calcula valor esperado
+    # sin una probabilidad propia validada y cuotas comparables.
+    market_rows = []
+    for candidate in candidates:
+        if candidate["source"] != "RapidAPI":
+            continue
+        try:
+            odd1 = float(candidate.get("odds_p1"))
+            odd2 = float(candidate.get("odds_p2"))
+            if odd1 <= 1.0 or odd2 <= 1.0:
+                continue
+        except (TypeError, ValueError):
+            continue
+        market_rows.append((candidate, odd1, odd2))
+    lines.extend(["", "💹 CUOTAS PREPARTIDO DISPONIBLES (RapidAPI)"])
+    if market_rows:
+        for candidate, odd1, odd2 in market_rows:
+            bookmaker = candidate.get("bookmaker") or "casa no indicada"
+            lines.append(
+                f"• {candidate['p1']} {odd1:.2f} | {candidate['p2']} {odd2:.2f} "
+                f"| {bookmaker}"
+            )
+            lines.append(
+                f"  Probabilidad implícita bruta: {100/odd1:.1f}% / {100/odd2:.1f}% "
+                "(incluye margen de la casa)"
+            )
+    else:
+        lines.append("No llegaron cuotas verificables para los partidos de hoy.")
     if not candidates:
         lines.extend([
             "",
@@ -227,6 +260,17 @@ def tennis_report_fallback():
         if tour_surface:
             lines.append("🏟️ " + " | ".join(tour_surface))
         lines.append(f"📡 Fuente independiente: {source}")
+        if source == "RapidAPI":
+            odd1, odd2 = item.get("odds_p1"), item.get("odds_p2")
+            try:
+                odd1, odd2 = float(odd1), float(odd2)
+                if odd1 > 1.0 and odd2 > 1.0:
+                    lines.append(
+                        f"💹 Cuotas de mercado: {p1} {odd1:.2f} | {p2} {odd2:.2f} "
+                        f"| {item.get('bookmaker') or 'casa no indicada'}"
+                    )
+            except (TypeError, ValueError):
+                pass
 
         if source == "RapidAPI":
             data, status = fetch_daily_matchup_analysis(
