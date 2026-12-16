@@ -118,11 +118,11 @@ def tennis_report_fallback():
     sport, sport_status = fetch_sportstats_matches(os.getenv("SPORTSTATSAPI_KEY"), today)
 
     lines = [
-        "🎾 REYES SPORALERT — ANÁLISIS INDEPENDIENTE",
-        f"📅 {today.isoformat()} | Hora de Ecuador",
+        "🎾 REYES — DAILY TENNIS",
+        f"📅 {today.isoformat()} | 🇪🇨 Hora de Ecuador",
         f"Calendarios: RapidAPI {rapid_status} | Cito {cito_status} | SportStatsAPI {sport_status}",
-        "Cada API conserva sus propios partidos y estadísticas; no se cruzan jugadores entre proveedores.",
-        "Live Tennis: desactivada por cuota agotada.",
+        "📌 Informe diario de partidos, forma reciente, rankings y mercado. Cada dato conserva su fuente; no se mezclan estadísticas entre APIs.",
+        "🔒 Live Tennis: pausada por cuota. Este informe utiliza fuentes independientes disponibles.",
         "",
     ]
 
@@ -178,7 +178,7 @@ def tennis_report_fallback():
         x["start"] is None,
         x["start"] or datetime.max.replace(tzinfo=ECUADOR)
     ))
-    lines.append(f"Partidos independientes encontrados: {len(candidates)}")
+    lines.append(f"🎾 PARTIDOS EN CALENDARIO: {len(candidates)} | Fuentes: RapidAPI, Cito y SportStatsAPI")
 
     # Tarjetas de mercado: cuotas observadas y probabilidades implícitas.
     # La normalización elimina el margen proporcional de la casa solo como
@@ -199,7 +199,7 @@ def tennis_report_fallback():
         fair1, fair2 = raw1 / overround, raw2 / overround
         market_rows.append((candidate, odd1, odd2, raw1, raw2, fair1, fair2, overround))
     lines.extend(["", "╔══════════════════════════════╗",
-                  "   💹 MERCADO DE CUOTAS — TENIS",
+                  "   💹 CUOTAS Y PROBABILIDADES DE MERCADO",
                   "╚══════════════════════════════╝"])
     if market_rows:
         for candidate, odd1, odd2, raw1, raw2, fair1, fair2, overround in market_rows:
@@ -219,7 +219,7 @@ def tennis_report_fallback():
                 "🔎 Lectura: precio de mercado; todavía no es una apuesta de valor.",
             ])
     else:
-        lines.append("No llegaron dos cuotas prepartido verificables desde RapidAPI.")
+        lines.append("No llegaron dos cuotas prepartido verificables desde RapidAPI. No se estiman ni se inventan precios.")
     if not candidates:
         lines.extend([
             "",
@@ -272,11 +272,11 @@ def tennis_report_fallback():
             lines.extend([
                 "",
                 "━━━━━━━━━━━━━━━━",
-                f"📡 {source.upper()} — PARTIDOS Y DATOS DE SU PROPIA API",
+                f"📊 ANÁLISIS DETALLADO — {source.upper()}",
             ])
             last_source = source
         start = item.get("start")
-        lines.append("━━━━━━━━━━━━━━━━")
+        lines.append("╭────────────────────────────")
         lines.append(f"🎾 {p1}  VS  {p2}")
         if start and hasattr(start, "strftime"):
             lines.append(f"🕒 {start.strftime('%H:%M')} | Hora Ecuador")
@@ -287,7 +287,7 @@ def tennis_report_fallback():
         tour_surface = [str(value) for value in (item.get("tour"), item.get("surface")) if value]
         if tour_surface:
             lines.append("🏟️ " + " | ".join(tour_surface))
-        lines.append(f"📡 Fuente independiente: {source}")
+        lines.append(f"📡 Fuente de este análisis: {source}")
         if source == "RapidAPI":
             odd1, odd2 = item.get("odds_p1"), item.get("odds_p2")
             try:
@@ -350,9 +350,12 @@ def tennis_report_fallback():
 
     lines.extend([
         "",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
+        f"📋 RESUMEN: análisis detallados realizados — {sum(analysed.values())}.",
         "Regla Reyes: el ranking inferior por sí solo no convierte a un jugador en sorpresa.",
         "Se valora su forma reciente y la calidad de sus rivales cuando esos datos existen.",
         "Los campos ausentes se omiten; no se mezclan identidades ni estadísticas entre APIs.",
+        "🧭 CONCLUSIÓN: se muestran datos y precios observados; todavía no se declara valor esperado sin un modelo validado.",
         "⚠️ Informe estadístico; no garantiza resultados.",
     ])
     save_cito_cache()
