@@ -35,13 +35,15 @@ def fetch_tennis_enrichment(api_key, target_date):
     if not api_key:
         return {}, "no configurada (falta TENNIS_RAPIDAPI_KEY)"
 
-    utc_today = datetime.now(timezone.utc).date()
-    utc_tomorrow = utc_today + timedelta(days=1)
+    # Ecuador is UTC-5. Query a wide UTC date window so local matches early
+    # in the Ecuador day are not excluded after UTC has rolled over.
+    utc_from = target_date - timedelta(days=1)
+    utc_to = target_date + timedelta(days=1)
     url = f"{BASE_URL}/tennis/v2/upcoming/matches"
     headers = {"X-RapidAPI-Key": api_key, "X-RapidAPI-Host": HOST}
     params = {
-        "dateFrom": utc_today.isoformat(),
-        "dateTo": utc_tomorrow.isoformat(),
+        "dateFrom": utc_from.isoformat(),
+        "dateTo": utc_to.isoformat(),
         "includeAll": "true",
         "include": "all,fixtureDetails,metadata",
         "limit": 200,
