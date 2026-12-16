@@ -235,39 +235,117 @@ def tennis_report_fallback():
     rapid_key = os.getenv("TENNIS_RAPIDAPI_KEY")
     cito_key = os.getenv("CITOAPI_KEY")
 
-    def show_recent(label, recent, provider):
+    def surface_key(value):
+        """Normaliza superficies sin asumir equivalencias no devueltas por la API."""
+        text = str(value or "").strip().lower()
+        if "clay" in text or "arcilla" in text:
+            return "clay"
+        if "grass" in text or "césped" in text or "cesped" in text:
+            return "grass"
+        if "hard" in text or "dura" in text:
+            return "hard"
+        if "carpet" in text or "alfombra" in text:
+            return "carpet"
+        return text
+
+    def show_recent(label, recent, provider, target_surface=None):
         valid = [match for match in recent if isinstance(match, dict)] if isinstance(recent, list) else []
         if not valid:
             lines.append(f"📚 Últimos 3 partidos de {label}: no disponibles en {provider}; no se inventan resultados.")
             return 0
+
+        selected = valid[:3]
         wins = losses = 0
+        surface_wins = surface_losses = surface_count = 0
+        dated_matches = []
         lines.append(f"📚 ÚLTIMOS 3 PARTIDOS — {label} ({provider})")
-        for index, match in enumerate(valid[:3], 1):
+
+        for index, match in enumerate(selected, 1):
             outcome_value = match.get("outcome") or match.get("result") or match.get("won")
             outcome = str(outcome_value or "").strip().lower()
-            if outcome in ("v", "w", "win", "won", "victoria", "true", "1"):
+            is_win = outcome in ("v", "w", "win", "won", "victoria", "true", "1")
+            is_loss = outcome in ("d", "l", "loss", "lost", "derrota", "false", "0")
+            if is_win:
                 wins += 1
-            elif outcome in ("d", "l", "loss", "lost", "derrota", "false", "0"):
+            elif is_loss:
                 losses += 1
+
+            raw_date = match.get("date") or match.get("match_date")
+            date_display = str(raw_date)[:10] if raw_date else None
+            try:
+                match_date = datetime.fromisoformat(str(raw_date)[:10]).date() if raw_date else None
+            except (TypeError, ValueError):
+                match_date = None
+            if match_date:
+                dated_matches.append(match_date)
+
+            match_surface = match.get("surface")
+            same_surface = (
+                target_surface and match_surface
+                and surface_key(match_surface) == surface_key(target_surface)
+            )
+            if same_surface:
+                surface_count += 1
+                if is_win:
+                    surface_wins += 1
+                elif is_loss:
+                    surface_losses += 1
+
+            outcome_display = (
+                "V" if is_win else "D" if is_loss
+                else str(outcome_value) if outcome_value not in (None, "") else None
+            )
+            opponent_rank = match.get("opponent_rank")
+            if not (isinstance(opponent_rank, (int, float)) and not isinstance(opponent_rank, bool) and opponent_rank > 0):
+                opponent_rank = None
             fields = [
-                match.get("date") or match.get("match_date"),
-                outcome_value,
+                date_display,
+                outcome_display,
                 ("vs " + str(match.get("opponent"))) if match.get("opponent") else None,
                 match.get("score") or match.get("result_score"),
-                match.get("tournament"), match.get("surface"),
-                ("ranking rival #" + str(match.get("opponent_rank")))
-                if match.get("opponent_rank") else None,
+                match.get("tournament"),
+                match_surface,
+                ("ranking rival #" + str(int(opponent_rank))) if opponent_rank else None,
+                ("Aces: " + str(match.get("aces"))) if match.get("aces") is not None else None,
+                ("Dobles faltas: " + str(match.get("double_faults"))) if match.get("double_faults") is not None else None,
             ]
             detail = " | ".join(str(value) for value in fields if value not in (None, ""))
             if detail:
                 lines.append(f"{index}. {detail}")
+
         if wins + losses:
             lines.append(f"Balance en resultados identificados: {wins} victorias / {losses} derrotas.")
+
+        if target_surface:
+            surface_label = str(target_surface)
+            if surface_count:
+                lines.append(
+                    f"🏟️ En {surface_label}, dentro de estos últimos 3: "
+                    f"{surface_wins} victorias / {surface_losses} derrotas "
+                    f"({surface_count} partido(s) identificados)."
+                )
+            else:
+                lines.append(
+                    f"🏟️ Sin partidos recientes identificados en {surface_label} "
+                    "dentro de la muestra disponible."
+                )
+
+        if dated_matches:
+            last_date = max(dated_matches)
+            age_days = (today - last_date).days
+            if age_days > 30:
+                lines.append(
+                    f"🕰️ ATENCIÓN: el registro más reciente es de {last_date.isoformat()} "
+                    f"(hace {age_days} días); esta forma no representa necesariamente el estado actual."
+                )
+            elif age_days >= 0:
+                lines.append(f"🕒 Último partido registrado: {last_date.isoformat()} (hace {age_days} días).")
+
         if len(valid) < 3:
             lines.append(f"⚠️ La fuente solo devolvió {len(valid)} partido(s); se muestran todos los disponibles.")
-        return len(valid[:3])
+        return len(selected)
 
-    def show_cito_player_data(label):
+    def show_cito_player_data(label, target_surface=None):
         """Cito aporta ranking y forma como fuente independiente."""
         player_id, profile, profile_status = fetch_cito_player(cito_key, label)
         rank = None
@@ -284,7 +362,7 @@ def tennis_report_fallback():
         if player_id:
             form, form_status = fetch_cito_player_form(cito_key, player_id, limit=3)
             if form:
-                show_recent(label, form, "Cito")
+                show_recent(label, form, "Cito", target_surface=target_surface)
             else:
                 lines.append(f"📚 Últimos 3 partidos de {label}: Cito no devolvió forma reciente ({form_status}).")
         else:
@@ -340,9 +418,9 @@ def tennis_report_fallback():
                 if isinstance(rank, (int, float)) and not isinstance(rank, bool) and rank > 0:
                     lines.append(f"🏅 {label} — ranking: #{int(rank)} (RapidAPI).")
                 # Si RapidAPI no entrega ranking, se consulta Cito por separado.
-                show_cito_player_data(label)
+                show_cito_player_data(label, target_surface=item.get("surface"))
                 recent = player.get("recent") or []
-                show_recent(label, recent, "RapidAPI")
+                show_recent(label, recent, "RapidAPI", target_surface=item.get("surface"))
                 stats = player.get("recent_stats") or {}
                 stat_labels = (
                     ("firstServePercentage", "Primer saque dentro"),
@@ -380,7 +458,7 @@ def tennis_report_fallback():
 
         elif source == "Cito":
             for label in (p1, p2):
-                show_cito_player_data(label)
+                show_cito_player_data(label, target_surface=item.get("surface"))
                 # Solo se imprimen datos devueltos por Cito; los estados y
                 # campos ausentes no se convierten en estadísticas del jugador.
 
