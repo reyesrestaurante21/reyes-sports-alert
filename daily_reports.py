@@ -304,7 +304,7 @@ def tennis_report():
 
     picks = []
     for match in deep_candidates:
-        key = tuple(sorted((match["p1"].casefold(), match["p2"].casefold())))
+        key = matchup_key(match["p1"], match["p2"])
         data = deep_data.get(key) or {}
         players = data.get("players") or {}
         p1 = players.get("p1")
@@ -489,8 +489,9 @@ def tennis_report():
     lines = [
         "🎾 REYES SPORALERT — POSIBLES GANADORES",
         f"📅 {today.isoformat()} | Hora de Ecuador",
-        f"Partidos en calendario: {len(upcoming)} | Cruces comparados con perfiles Live Tennis: {len(profile_candidates)}",
-        "Selección: posibles sorpresas entre jugadores con ranking inferior.",
+        f"Partidos en calendario: {len(upcoming)} | Cruces revisados: {len(profile_candidates)} | Con ranking comparable: {len(ranked_matchups)}",
+        f"Fuentes de calendario: Live Tennis + RapidAPI ({rapid_schedule_status}).",
+        "Cada partido se presenta una sola vez; solo se muestran datos que las fuentes devolvieron.",
         ""
     ]
     if not picks:
@@ -525,7 +526,7 @@ def tennis_report():
             lines.append("")
 
     lines.extend([
-        "Fuentes combinadas: calendario, ranking y perfil FREE de Live Tennis; forma reciente, saque/devolución y H2H de RapidAPI/Matchstat cuando están disponibles.",
+        "Fuentes consolidadas: Live Tennis (calendario, ranking y perfil) + RapidAPI (calendario, historial, estadísticas, H2H y cuotas cuando están disponibles).",
         "La velocidad de saque solo se incluirá si el proveedor entrega una medición verificable; no se estima por altura, mano ni ranking.",
         "No se inventan estilos de juego, lesiones, velocidades ni probabilidades. Son candidatos estadísticos, no garantías."
     ])
