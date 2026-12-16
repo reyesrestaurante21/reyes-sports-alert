@@ -236,11 +236,11 @@ def tennis_report():
     published = 0
     inspected = 0
     rejected = {
-        "consulta_sin_datos": 0,
         "menos_de_5_resultados": 0,
         "datos_jugador_1_incompletos": 0,
         "datos_jugador_2_incompletos": 0,
     }
+    api_failures = {}
     # Control de consumo API: toma hasta ocho cruces repartidos durante el día,
     # para no concentrar la muestra únicamente en los primeros horarios.
     if len(upcoming) <= 8:
@@ -254,7 +254,8 @@ def tennis_report():
             os.getenv("TENNIS_RAPIDAPI_KEY"), p1name, p2name, max_recent=5
         )
         if not data:
-            rejected["consulta_sin_datos"] += 1
+            reason = str(status or "causa_no_informada")
+            api_failures[reason] = api_failures.get(reason, 0) + 1
             continue
         players = data.get("players") or {}
         if len(players.get("p1", {}).get("recent") or []) < 5 or len(players.get("p2", {}).get("recent") or []) < 5:
@@ -294,7 +295,8 @@ def tennis_report():
     lines.extend([
         "",
         f"Partidos revisados en profundidad: {inspected} | Análisis completos publicados: {published}.",
-        "Motivos de descarte: " + " | ".join(f"{key}: {value}" for key, value in rejected.items()),
+        "Motivos de descarte por filtro: " + " | ".join(f"{key}: {value}" for key, value in rejected.items()),
+        "Fallos de consulta RapidAPI: " + (" | ".join(f"{key}: {value}" for key, value in api_failures.items()) if api_failures else "ninguno"),
         "Estado físico: solo se reportan estados del proveedor y retiros/abandonos documentados; no se infieren lesiones.",
         "Fuentes: Matchstat/RapidAPI para biografía, forma reciente, estadísticas y H2H. Live Tennis se utiliza para el calendario.",
         "No se inventan valores ni se sustituyen datos ausentes por ceros."
