@@ -461,12 +461,26 @@ def fetch_daily_matchup_analysis(api_key, player1_name, player2_name, max_recent
                             continue
                         a, b = match.get("player1") or {}, match.get("player2") or {}
                         if a.get("id") is not None and b.get("id") is not None:
-                            output["h2h"].append({
-                                "date": match.get("date"), "winner": a.get("name"),
-                                "loser": b.get("name"), "score": match.get("result"),
-                                "tournament": (match.get("tournament") or {}).get("name"),
-                                "round": (match.get("round") or {}).get("name"),
-                            })
+                            winner_id = match.get("match_winner") or match.get("winnerId")
+                            if winner_id is None:
+                                winner_name = None
+                                loser_name = None
+                            elif str(winner_id) == str(a.get("id")):
+                                winner_name, loser_name = a.get("name"), b.get("name")
+                            elif str(winner_id) == str(b.get("id")):
+                                winner_name, loser_name = b.get("name"), a.get("name")
+                            else:
+                                winner_name = None
+                                loser_name = None
+                            if winner_name:
+                                tournament = match.get("tournament") or {}
+                                round_info = match.get("round") or {}
+                                output["h2h"].append({
+                                    "date": match.get("date"), "winner": winner_name,
+                                    "loser": loser_name, "score": match.get("result"),
+                                    "tournament": tournament.get("name") if isinstance(tournament, dict) else None,
+                                    "round": round_info.get("name") if isinstance(round_info, dict) else None,
+                                })
         if not output["players"] and not output["h2h"]:
             return {}, (issues[-1] if issues else "sin datos disponibles")
         return output, ("consulta parcial" if issues else "consulta completada")
