@@ -2,7 +2,7 @@ import os
 import sys
 import requests
 from tennis_cache import get_cached_profile
-from tennis_enrichment import fetch_tennis_enrichment, find_enrichment
+from tennis_enrichment import fetch_tennis_enrichment, find_enrichment, fetch_recent_player_matches
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -116,6 +116,23 @@ def tennis_report():
         os.getenv("TENNIS_RAPIDAPI_KEY"), today
     )
 
+    # Forma reciente desde Matchstat/RapidAPI: últimos cinco partidos por jugador.
+    rapid_players = []
+    for entry in enrichment_map.values():
+        for side in (1, 2):
+            rapid_players.append({
+                "id": entry.get(f"player{side}_id"),
+                "name": entry.get(f"source_player{side}"),
+                "tour": entry.get("tour"),
+            })
+    recent_map, recent_status = fetch_recent_player_matches(
+        os.getenv("TENNIS_RAPIDAPI_KEY"), rapid_players, max_players=12
+    )
+
+    def recent_form(name):
+        key = "".join(ch for ch in str(name or "").lower() if ch.isalnum())
+        return recent_map.get(key, [])
+
     # Perfiles FREE: solo individuales, con caché compartida y presupuesto diario.
     profile_map = {}
     profile_status = {}
@@ -225,15 +242,30 @@ def tennis_report():
                     loser_text = old.get("loser") or "Rival N/D"
                     lines.append(f"   🗓️ {date_text} | {event_text}: {winner_text} venció a {loser_text} ({score_text})")
             if "doubles" not in str(tour).lower():
-                lines.append(f"📊 {player1}: {profile_summary(item.get('player1_id'))}")
-                lines.append(f"📊 {player2}: {profile_summary(item.get('player2_id'))}")
+                p1_profile = profile_summary(item.get("player1_id"))
+                p2_profile = profile_summary(item.get("player2_id"))
+                if p1_profile and p1_profile != "Perfil omitido":
+                    lines.append(f"👤 {player1}: {p1_profile}")
+                if p2_profile and p2_profile != "Perfil omitido":
+                    lines.append(f"👤 {player2}: {p2_profile}")
+                for player_name in (player1, player2):
+                    form = recent_form(player_name)
+                    if form:
+                        wins = sum(1 for match in form if match.get("outcome") == "Victoria")
+                        losses = sum(1 for match in form if match.get("outcome") == "Derrota")
+                        lines.append(f"🎾 {player_name} — últimos {len(form)}: {wins} ganados, {losses} perdidos")
+                        for match in form:
+                            detail = " | ".join(str(x) for x in (
+                                match.get("date"), match.get("outcome"), match.get("opponent"), match.get("score")
+                            ) if x)
+                            lines.append(f"   • {detail}")
             lines.append("")
 
     if incomplete:
         lines.append(f"ℹ️ Se omitieron {incomplete} fixtures sin ambos nombres o sin hora confirmada. No se muestran marcadores de posición.")
     lines.extend([
         "",
-        f"👤 Perfiles consultados/recuperados: {len(profile_map)} | Consultas nuevas en esta ejecución: {sum(1 for value in profile_status.values() if value == 'actualizado')}",
+        f"👤 Perfiles Live Tennis: {len(profile_map)} | Forma reciente RapidAPI: {recent_status}",
         "📊 Calendario y perfiles individuales consultados en endpoints FREE. La clasificación ITF puede no estar incluida en el perfil gratuito; no se sustituye por un ranking inventado.",
         f"🔎 Tennis API complementaria: {enrichment_status}.",
         "📌 H2H y cuotas son datos del proveedor; las cuotas no son una probabilidad propia ni una recomendación.",
