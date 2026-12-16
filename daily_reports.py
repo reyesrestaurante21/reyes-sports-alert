@@ -513,6 +513,21 @@ def tennis_report():
             deep_data[key] = data
         rapid_status[key] = status
 
+    # AcesAPI FREE is an independent ATP/WTA cross-check for rank, Elo,
+    # surface rating, recent score history and H2H. Two matchups maximum/run.
+    from aces_enrichment import fetch_aces_matchup, save_cache as save_aces_cache
+    aces_status = {}
+    for match in deep_candidates:
+        aces_data, aces_message = fetch_aces_matchup(
+            os.getenv("ACESAPI_API_KEY"), match["p1"], match["p2"],
+            match["item"].get("surface")
+        )
+        key = matchup_key(match["p1"], match["p2"])
+        if aces_data:
+            deep_data.setdefault(key, {})["acesapi"] = aces_data
+        aces_status[key] = aces_message
+    save_aces_cache()
+
     def player_metrics(player, current_surface):
         if not isinstance(player, dict):
             return None
@@ -674,6 +689,67 @@ def tennis_report():
             selected_score = max(0, selected_score - 0.08)
 
         evidence = []
+        # AcesAPI is kept as independent corroboration; it does not override
+        # Live Tennis/RapidAPI ranking or fabricate serve statistics.
+        aces = data.get("acesapi") or {}
+        if aces:
+            def aces_profile_lines(label, item):
+                out = []
+                if not isinstance(item, dict):
+                    return out
+                player = item.get("player") or {}
+                ranking = item.get("ranking") or {}
+                rating = item.get("rating") or {}
+                record = item.get("record") or {}
+                rank_value = ranking.get("rank")
+                elo_value = rating.get("overall")
+                if rank_value is not None:
+                    out.append(f"AcesAPI {label} ranking: #{rank_value} (lista {ranking.get('ranking_date') or 'fecha no indicada'})")
+                if elo_value is not None:
+                    out.append(f"AcesAPI {label} Elo: {elo_value} (corte {rating.get('as_of') or 'fecha no indicada'})")
+                surface_map = rating.get("by_surface") or {}
+                surface_key = str(current_surface or "").lower()
+                if surface_key in ("clay", "hard", "grass") and isinstance(surface_map.get(surface_key), dict):
+                    surface_rating = surface_map[surface_key].get("rating")
+                    surface_matches = surface_map[surface_key].get("matches")
+                    if surface_rating is not None:
+                        out.append(f"AcesAPI {label} Elo en {surface_key}: {surface_rating}" +
+                                   (f" ({surface_matches} partidos)" if surface_matches is not None else ""))
+                if record.get("wins") is not None and record.get("losses") is not None:
+                    out.append(f"AcesAPI {label} balance carrera: {record.get('wins')}-{record.get('losses')}")
+                for recent in (item.get("recent_matches") or [])[:5]:
+                    if not isinstance(recent, dict):
+                        continue
+                    result = "V" if str(recent.get("winner_id")) == str(recent.get("player1_id")) and str(recent.get("player1_id")) == str(player.get("player_id")) else ""
+                    if not result:
+                        result = "D" if str(recent.get("winner_id")) not in ("", "None", str(player.get("player_id"))) else "V"
+                    detail = " | ".join(str(v) for v in (
+                        recent.get("match_date"), result, recent.get("tournament"),
+                        recent.get("surface"), recent.get("score")
+                    ) if v)
+                    if detail:
+                        out.append(f"AcesAPI {label} reciente: {detail}")
+                return out
+            evidence.extend(aces_profile_lines("jugador 1", aces.get("player1")))
+            evidence.extend(aces_profile_lines("jugador 2", aces.get("player2")))
+            h2h_payload = aces.get("h2h") or {}
+            h2h_summary = h2h_payload.get("summary") or h2h_payload.get("record") or {}
+            if isinstance(h2h_summary, dict) and h2h_summary:
+                evidence.append("AcesAPI H2H: " + " | ".join(
+                    f"{k}: {v}" for k, v in h2h_summary.items()
+                    if isinstance(v, (str, int, float))
+                ))
+            h2h_rows = h2h_payload.get("matches") or h2h_payload.get("meetings") or []
+            if isinstance(h2h_rows, list):
+                for row in h2h_rows[:3]:
+                    if isinstance(row, dict):
+                        detail = " | ".join(str(v) for v in (
+                            row.get("match_date") or row.get("date"),
+                            row.get("winner") or row.get("winner_name"),
+                            row.get("score"), row.get("tournament")
+                        ) if v)
+                        if detail:
+                            evidence.append("AcesAPI H2H: " + detail)
         evidence.append(
             f"Forma reciente: {underdog_data['wins']}-{underdog_data['losses']} "
             f"frente a {favorite_data['wins']}-{favorite_data['losses']}"
@@ -825,7 +901,7 @@ def tennis_report():
             lines.append("")
 
     lines.extend([
-        "Fuentes consolidadas: Live Tennis (calendario, ranking y perfil) + RapidAPI (calendario, historial, estadísticas, H2H y cuotas cuando están disponibles) + Cito y SportStatsAPI (verificación independiente de calendario).",
+        "Fuentes consolidadas: Live Tennis + RapidAPI + AcesAPI FREE (ranking, Elo, forma e H2H ATP/WTA) + Cito + SportStatsAPI (contraste de calendario).",
         "Data: SportStatsAPI — https://sportstatsapi.com (fuente de calendario y resultados; uso gratuito no comercial)."
         "La velocidad de saque solo se incluirá si el proveedor entrega una medición verificable; no se estima por altura, mano ni ranking.",
         "No se inventan estilos de juego, lesiones, velocidades ni probabilidades. Son candidatos estadísticos, no garantías."
