@@ -222,6 +222,7 @@ def tennis_report():
         rapid = find_enrichment(rapid_schedule, p1name, p2name)
         if rapid:
             item["_rapidapi"] = rapid
+    rapid_overlap_count = sum(1 for _, item, _, _ in upcoming if item.get("_rapidapi"))
 
     # No muestrear: recorrer todos los partidos del calendario.
     # La caché y el presupuesto compartido limitan solo perfiles nuevos.
@@ -482,6 +483,8 @@ def tennis_report():
                 if detail:
                     evidence.append(f"H2H: {detail}")
         schedule_info = data.get("schedule_enrichment") or {}
+        if schedule_info:
+            evidence.append("Partido coincidente en calendarios Live Tennis y RapidAPI")
         if schedule_info.get("h2h_matches") is not None:
             evidence.append(
                 f"Resumen H2H RapidAPI: {schedule_info.get('h2h_p1_wins', 'ND')} - "
@@ -544,7 +547,8 @@ def tennis_report():
         "🎾 REYES SPORALERT — POSIBLES GANADORES",
         f"📅 {today.isoformat()} | Hora de Ecuador",
         f"Partidos en calendario: {len(upcoming)} | Con perfiles/rankings comparables: {len(ranked_matchups)}",
-        f"Análisis RapidAPI recibido: {len(deep_data)} | Selecciones con evidencia: {len(picks)} | Perfiles Live Tennis nuevos: {profile_calls}",
+        f"Coincidencias entre calendarios: {rapid_overlap_count} | Análisis RapidAPI recibido: {len(deep_data)}",
+        f"Selecciones con evidencia: {len(picks)} | Perfiles Live Tennis nuevos: {profile_calls}",
         f"Fuentes de calendario: Live Tennis + RapidAPI ({rapid_schedule_status}).",
         "Cada partido se presenta una sola vez; solo se muestran datos que las fuentes devolvieron.",
         ""
