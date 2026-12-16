@@ -107,9 +107,12 @@ def _first_list(payload):
     return []
 
 
-def _resolve(api_key, name):
-    key = "search:" + _norm(name)
-    payload, status = _call(api_key, "search_players", {"name": name}, key, 720, 1)
+def _resolve(api_key, name, league):
+    key = "search:" + league + ":" + _norm(name)
+    payload, status = _call(
+        api_key, "search_players", {"name": name, "league": league},
+        key, 720, 1
+    )
     if not payload:
         return None, status
     players = payload.get("players")
@@ -118,20 +121,23 @@ def _resolve(api_key, name):
     exact = [p for p in players if isinstance(p, dict) and _norm(p.get("name")) == _norm(name)]
     if len(exact) != 1:
         return None, "sin coincidencia exacta única"
-    return exact[0], status
+    player = dict(exact[0])
+    player["tour"] = payload.get("tour") or ("WTA" if league == "wta" else "ATP")
+    return player, status
 
 
-def fetch_aces_matchup(api_key, name1, name2, surface=None):
+def fetch_aces_matchup(api_key, name1, name2, surface=None, tour=None):
     """Fetch ATP/WTA profiles and H2H; never guess identity or mix tours."""
-    p1, s1 = _resolve(api_key, name1)
-    p2, s2 = _resolve(api_key, name2)
+    requested_tour = str(tour or "").lower()
+    league = "wta" if "wta" in requested_tour else "tennis"
+    p1, s1 = _resolve(api_key, name1, league)
+    p2, s2 = _resolve(api_key, name2, league)
     if not p1 or not p2:
-        return {}, f"búsqueda: {s1} | {s2}"
+        return {}, f"búsqueda {league}: {s1} | {s2}"
     tour1 = str(p1.get("tour") or "").upper()
     tour2 = str(p2.get("tour") or "").upper()
     if tour1 and tour2 and tour1 != tour2:
         return {}, "los jugadores aparecen en tours distintos"
-    league = "wta" if tour1 == "WTA" or tour2 == "WTA" else "tennis"
     id1, id2 = str(p1.get("player_id") or ""), str(p2.get("player_id") or "")
     if not id1 or not id2:
         return {}, "IDs de AcesAPI incompletos"
