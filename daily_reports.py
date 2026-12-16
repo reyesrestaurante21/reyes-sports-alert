@@ -133,18 +133,54 @@ def tennis_report():
         key = "".join(ch for ch in str(name or "").lower() if ch.isalnum())
         return recent_map.get(key, [])
 
-    # Perfiles FREE: solo individuales, con caché compartida y presupuesto diario.
+    # Resolver perfiles Live Tennis por ID de fixture o búsqueda de nombre.
     profile_map = {}
     profile_status = {}
+    resolved_live_ids = {}
     profile_ids = []
-    for _, item, _, _ in upcoming:
+    live_headers = {"X-API-Key": TENNIS_KEY}
+
+    def resolve_live_player_id(player_name):
+        try:
+            found = rows(get_json(
+                f"{TENNIS_BASE}/players", live_headers,
+                {"search": player_name, "limit": 20}
+            ))
+        except requests.RequestException as exc:
+            print(f"Live player search skipped: {type(exc).__name__}")
+            return None
+        target = str(player_name or "").strip().casefold()
+        target_parts = target.replace(".", " ").split()
+        target_initial = target_parts[0][:1] if target_parts else ""
+        target_surname = target_parts[-1] if len(target_parts) > 1 else ""
+        exact = [p for p in found if isinstance(p, dict)
+                 and str(p.get("name") or "").strip().casefold() == target
+                 and p.get("id") is not None]
+        if len(exact) == 1:
+            return exact[0]["id"]
+        # Fixtures can abbreviate given names (e.g. "J. Sinner").
+        # Accept only a unique same-surname + same-initial candidate.
+        candidates = []
+        for p in found:
+            if not isinstance(p, dict) or p.get("id") is None:
+                continue
+            parts = str(p.get("name") or "").casefold().replace(".", " ").split()
+            if len(parts) >= 2 and target_surname and parts[-1] == target_surname and parts[0][:1] == target_initial:
+                candidates.append(p)
+        return candidates[0]["id"] if len(candidates) == 1 else None
+
+    for _, item, player1, player2 in upcoming:
         tour = str(item.get("tour") or "").lower()
         if "doubles" in tour or "double" in tour:
             continue
-        for field in ("player1_id", "player2_id"):
+        for field, player_name in (("player1_id", player1), ("player2_id", player2)):
             player_id = item.get(field)
-            if player_id is not None and str(player_id) not in profile_ids:
-                profile_ids.append(str(player_id))
+            if player_id is None:
+                player_id = resolve_live_player_id(player_name)
+            if player_id is not None:
+                resolved_live_ids[player_name] = str(player_id)
+                if str(player_id) not in profile_ids:
+                    profile_ids.append(str(player_id))
 
     for player_id in profile_ids[:24]:
         profile, status = get_cached_profile(player_id, TENNIS_KEY, TENNIS_BASE, TIMEOUT)
@@ -152,42 +188,97 @@ def tennis_report():
             profile_map[player_id] = profile
         profile_status[player_id] = status
 
-    def profile_summary(player_id):
-        profile = profile_map.get(str(player_id))
+    def profile_summary(player_name):
+        profile = profile_map.get(resolved_live_ids.get(player_name, ""))
         if not profile:
-            reason = profile_status.get(str(player_id), "sin ID de jugador")
-            return f"Perfil omitido: {reason}"
+            return ""
         parts = []
         ranking = profile.get("ranking")
-        rank_status = str(profile.get("ranking_status") or "").lower()
-        if isinstance(ranking, int) and ranking > 0 and rank_status not in ("unranked", "unverified"):
-            points = profile.get("ranking_points")
-            points_text = f" ({points} pts)" if isinstance(points, (int, float)) else ""
-            parts.append(f"Ranking ATP/WTA: #{ranking}{points_text}")
-            movement = profile.get("ranking_movement")
-            if movement in ("up", "down", "same"):
-                parts.append(f"Movimiento: {movement}")
-        elif rank_status == "unranked":
-            parts.append("Ranking ATP/WTA: sin clasificación vigente")
-        elif rank_status == "unverified" and isinstance(ranking, int) and ranking > 0:
-            parts.append(f"Ranking anterior/no verificado: #{ranking}")
-        else:
-            parts.append("Ranking ATP/WTA: no disponible")
+        if isinstance(ranking, int) and ranking > 0:
+            parts.append(f"Ranking #{ranking}")
         country = profile.get("country")
         if country:
             parts.append(f"País: {country}")
         hand = profile.get("hand")
         if hand in ("R", "L"):
-            parts.append(f"Mano: {'derecha' if hand == 'R' else 'izquierda'}")
-        ratings = (profile.get("stats") or {}).get("ratings") if isinstance(profile.get("stats"), dict) else None
+            parts.append("Diestro" if hand == "R" else "Zurdo")
+        height = profile.get("height_cm")
+        if isinstance(height, (int, float)) and height > 0:
+            parts.append(f"Altura: {height:g} cm")
+        ratings = profile.get("stats") or {}
+        ratings = ratings.get("ratings") if isinstance(ratings, dict) else None
         if isinstance(ratings, dict):
-            rating_parts = []
             for key, value in ratings.items():
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    rating_parts.append(f"{key.upper()} {value:g}")
-            if rating_parts:
-                parts.append("Rating: " + ", ".join(rating_parts[:3]))
+                    parts.append(f"Elo {key.upper()}: {value:g}")
         return " | ".join(parts)
+
+    # Forma reciente y estadísticas de partido desde RapidAPI/Matchstat.
+    # Los IDs/nombres se toman del propio fixture enriquecido, no se adivinan.
+    rapid_players = []
+    fixture_sources = {}
+    for _, item, player1, player2 in upcoming:
+        extra = find_enrichment(enrichment_map, player1, player2)
+        fixture_sources[(player1, player2)] = extra or {}
+        if not extra:
+            continue
+        for side, fixture_name in ((1, player1), (2, player2)):
+            source_name = extra.get(f"source_player{side}") or fixture_name
+            rapid_players.append({
+                "id": extra.get(f"player{side}_id"),
+                "name": source_name,
+                "tour": extra.get("tour"),
+            })
+    recent_map, recent_status = fetch_recent_player_matches(
+        os.getenv("TENNIS_RAPIDAPI_KEY"), rapid_players, max_players=12
+    )
+
+    def recent_form(name, extra=None, side=None):
+        canonical = (extra or {}).get(f"source_player{side}") if side else None
+        lookup_name = canonical or name
+        key = "".join(ch for ch in str(lookup_name or "").lower() if ch.isalnum())
+        return recent_map.get(key, [])
+
+    def recent_serve_summary(matches):
+        aliases = {
+            "aces": ("acesGm", "aces", "ace"),
+            "dobles faltas": ("doubleFaultsGm", "doubleFaults", "double_faults"),
+            "primer saque dentro": ("firstServeGm",),
+            "intentos primer saque": ("firstServeOfGm",),
+            "puntos ganados primer saque": ("winningOnFirstServeGm",),
+            "puntos jugados primer saque": ("winningOnFirstServeOfGm",),
+            "puntos ganados segundo saque": ("winningOnSecondServeGm",),
+            "puntos jugados segundo saque": ("winningOnSecondServeOfGm",),
+        }
+        totals = {}
+        def walk(value):
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if isinstance(item, (int, float)) and not isinstance(item, bool):
+                        yield str(key), item
+                    else:
+                        yield from walk(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from walk(item)
+        for match in matches:
+            for key, value in walk(match.get("stats") or {}):
+                for label, names in aliases.items():
+                    if key in names:
+                        totals[label] = totals.get(label, 0) + value
+        out = []
+        sample = max(1, len(matches))
+        if "aces" in totals:
+            out.append(f"Aces: {totals['aces'] / sample:.1f} por partido")
+        if "dobles faltas" in totals:
+            out.append(f"Dobles faltas: {totals['dobles faltas'] / sample:.1f} por partido")
+        if totals.get("intentos primer saque", 0) > 0 and "primer saque dentro" in totals:
+            out.append(f"Primer saque dentro: {100 * totals['primer saque dentro'] / totals['intentos primer saque']:.1f}%")
+        if totals.get("puntos jugados primer saque", 0) > 0 and "puntos ganados primer saque" in totals:
+            out.append(f"Puntos ganados con 1.er saque: {100 * totals['puntos ganados primer saque'] / totals['puntos jugados primer saque']:.1f}%")
+        if totals.get("puntos jugados segundo saque", 0) > 0 and "puntos ganados segundo saque" in totals:
+            out.append(f"Puntos ganados con 2.º saque: {100 * totals['puntos ganados segundo saque'] / totals['puntos jugados segundo saque']:.1f}%")
+        return out
 
     lines = [
         "🎾 REYES SPORALERT — INFORME DIARIO",
@@ -199,74 +290,80 @@ def tennis_report():
     if not upcoming:
         lines.append("La API no devolvió partidos completos con nombres y hora confirmados para hoy.")
     else:
+        useful_fixtures = 0
         for start_time, item, player1, player2 in upcoming:
-            tournament = item.get("tournament") or "No informado"
-            tour = item.get("tour") or "No informado"
-            surface = item.get("surface") or "No informada"
-            round_name = item.get("round_label") or item.get("round") or "No informada"
-            if item.get("is_qualifying") is True:
-                draw = "Clasificación"
-            elif item.get("is_qualifying") is False:
-                draw = "Cuadro principal"
-            else:
-                draw = "Cuadro no indicado"
-            gender = item.get("gender") or "No indicado"
+            extra = fixture_sources.get((player1, player2)) or {}
+            form1 = recent_form(player1, extra, 1)
+            form2 = recent_form(player2, extra, 2)
+            profile1 = profile_summary(player1)
+            profile2 = profile_summary(player2)
+            stats = (extra.get("h2h_stats") or {})
+            stats1 = stats.get("player1Stats") or {}
+            stats2 = stats.get("player2Stats") or {}
+            useful = bool(form1 or form2 or profile1 or profile2 or stats1 or stats2 or extra.get("past_matches") or extra.get("h2h"))
+            if not useful:
+                continue
+            useful_fixtures += 1
+            tournament = item.get("tournament")
+            tour = item.get("tour")
+            surface = item.get("surface")
+            round_name = item.get("round_label") or item.get("round")
+            context = " | ".join(str(x) for x in (tournament, tour, surface, round_name) if x)
             lines.append(f"🕒 {start_time.strftime('%H:%M')} — {player1} vs {player2}")
-            lines.append(f"🏆 {tournament} | {tour} | {gender}")
-            lines.append(f"🎾 Superficie: {surface} | Ronda: {round_name} | {draw}")
-            lines.append(f"🆔 Fixture: {item.get('id', 'No disponible')} | Match ID: {item.get('match_id') or 'Aún no vinculado'}")
-            extra = find_enrichment(enrichment_map, player1, player2)
+            if context:
+                lines.append(f"🏆 {context}")
             if extra:
                 h2h_text = extra.get("h2h")
                 if h2h_text:
-                    lines.append(f"🤝 H2H (enfrentamientos): {h2h_text}")
+                    lines.append(f"🤝 H2H: {h2h_text}")
                 elif extra.get("h2h_matches") is not None:
                     lines.append(f"🤝 H2H: {extra.get('h2h_matches')} partidos | {extra.get('h2h_p1_wins', 0)}-{extra.get('h2h_p2_wins', 0)}")
-                if extra.get("odds_p1") is not None or extra.get("odds_p2") is not None:
-                    provider = f" ({extra.get('bookmaker')})" if extra.get("bookmaker") else ""
-                    lines.append(f"💹 Cuotas prepartido{provider}: {player1} {extra.get('odds_p1', 'N/D')} | {player2} {extra.get('odds_p2', 'N/D')}")
-                stats = extra.get("h2h_stats") or {}
-                stats1 = stats.get("player1Stats") or {}
-                stats2 = stats.get("player2Stats") or {}
                 if stats1 or stats2:
-                    lines.append(f"📈 Estadísticas en H2H ({stats.get('matchesCount', 'N/D')} partidos con datos):")
-                    lines.append(f"   Aces: {player1} {stats1.get('aces', 'N/D')} | {player2} {stats2.get('aces', 'N/D')}")
-                    lines.append(f"   1.er saque: {stats1.get('firstServePercentage', 'N/D')}% | {stats2.get('firstServePercentage', 'N/D')}%")
-                    lines.append(f"   Puntos ganados con 1.er saque: {stats1.get('winningOnFirstServePercentage', 'N/D')}% | {stats2.get('winningOnFirstServePercentage', 'N/D')}%")
-                    lines.append(f"   Break points convertidos: {stats1.get('breakpointsWonPercentage', 'N/D')}% | {stats2.get('breakpointsWonPercentage', 'N/D')}%")
-                for old in (extra.get("past_matches") or [])[:3]:
-                    date_text = str(old.get("date") or "Fecha N/D")[:10]
-                    score_text = old.get("score") or "Marcador N/D"
-                    event_text = old.get("tournament") or "Torneo N/D"
-                    winner_text = old.get("winner") or "Ganador N/D"
-                    loser_text = old.get("loser") or "Rival N/D"
-                    lines.append(f"   🗓️ {date_text} | {event_text}: {winner_text} venció a {loser_text} ({score_text})")
-            if "doubles" not in str(tour).lower():
-                p1_profile = profile_summary(item.get("player1_id"))
-                p2_profile = profile_summary(item.get("player2_id"))
-                if p1_profile and p1_profile != "Perfil omitido":
-                    lines.append(f"👤 {player1}: {p1_profile}")
-                if p2_profile and p2_profile != "Perfil omitido":
-                    lines.append(f"👤 {player2}: {p2_profile}")
-                for player_name in (player1, player2):
-                    form = recent_form(player_name)
-                    if form:
-                        wins = sum(1 for match in form if match.get("outcome") == "Victoria")
-                        losses = sum(1 for match in form if match.get("outcome") == "Derrota")
-                        lines.append(f"🎾 {player_name} — últimos {len(form)}: {wins} ganados, {losses} perdidos")
-                        for match in form:
-                            detail = " | ".join(str(x) for x in (
-                                match.get("date"), match.get("outcome"), match.get("opponent"), match.get("score")
-                            ) if x)
-                            lines.append(f"   • {detail}")
+                    stat_fields = (
+                        ("Aces", "aces", False),
+                        ("Primer saque dentro", "firstServePercentage", True),
+                        ("Puntos ganados con 1.er saque", "winningOnFirstServePercentage", True),
+                        ("Puntos ganados con 2.º saque", "winningOnSecondServePercentage", True),
+                        ("Break points convertidos", "breakpointsWonPercentage", True),
+                    )
+                    for label, field, percent in stat_fields:
+                        v1, v2 = stats1.get(field), stats2.get(field)
+                        if isinstance(v1, (int, float)) or isinstance(v2, (int, float)):
+                            a = f"{v1:g}{'%' if percent else ''}" if isinstance(v1, (int, float)) else ""
+                            b = f"{v2:g}{'%' if percent else ''}" if isinstance(v2, (int, float)) else ""
+                            lines.append(f"   {label}: {player1} {a} | {player2} {b}")
+                for old in (extra.get("past_matches") or [])[:5]:
+                    if old.get("winner") and old.get("loser"):
+                        detail = " | ".join(str(x) for x in (
+                            old.get("date"), old.get("winner") + " venció a " + old.get("loser"),
+                            old.get("score"), old.get("tournament")
+                        ) if x)
+                        lines.append(f"   H2H previo: {detail}")
+            for player_name, form, profile in ((player1, form1, profile1), (player2, form2, profile2)):
+                if profile:
+                    lines.append(f"👤 {player_name}: {profile}")
+                if form:
+                    wins = sum(1 for match in form if match.get("outcome") == "Victoria")
+                    losses = sum(1 for match in form if match.get("outcome") == "Derrota")
+                    lines.append(f"🎾 Últimos {len(form)} partidos: {wins} ganados - {losses} perdidos")
+                    for match in form:
+                        detail = " | ".join(str(x) for x in (
+                            match.get("date"), match.get("outcome"), match.get("opponent"),
+                            match.get("score"), match.get("tournament")
+                        ) if x)
+                        lines.append(f"   • {detail}")
+                    for stat_line in recent_serve_summary(form):
+                        lines.append(f"   • {stat_line}")
             lines.append("")
+        if useful_fixtures == 0:
+            lines.append("No se encontraron datos estadísticos verificables para los partidos de hoy; se omitieron los fixtures sin información útil.")
 
     if incomplete:
         lines.append(f"ℹ️ Se omitieron {incomplete} fixtures sin ambos nombres o sin hora confirmada. No se muestran marcadores de posición.")
     lines.extend([
         "",
         f"👤 Perfiles Live Tennis: {len(profile_map)} | Forma reciente RapidAPI: {recent_status}",
-        "📊 Calendario y perfiles individuales consultados en endpoints FREE. La clasificación ITF puede no estar incluida en el perfil gratuito; no se sustituye por un ranking inventado.",
+        "📊 Fuentes: Live Tennis FREE para perfiles/ranking/mano y RapidAPI/Matchstat para H2H, últimos resultados y estadísticas de partido disponibles.",
         f"🔎 Tennis API complementaria: {enrichment_status}.",
         "📌 H2H y cuotas son datos del proveedor; las cuotas no son una probabilidad propia ni una recomendación.",
         "No se inventan estadísticas, probabilidades ni pronósticos."
