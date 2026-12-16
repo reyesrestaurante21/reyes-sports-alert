@@ -373,11 +373,17 @@ def tennis_report():
                 f"{underdog_data['surface_wins']}-{underdog_data['surface_losses']} "
                 f"frente a {favorite_data['surface_wins']}-{favorite_data['surface_losses']}"
             )
-        if underdog_data["serve_avg"] is not None and favorite_data["serve_avg"] is not None:
-            evidence.append(
-                f"Media de métricas de saque/devolución: "
-                f"{underdog_data['serve_avg']:.1f}% vs {favorite_data['serve_avg']:.1f}%"
-            )
+        serve_labels = (
+            ("firstServePercentage", "Primer saque dentro"),
+            ("winningOnFirstServePercentage", "Puntos ganados con primer saque"),
+            ("winningOnSecondServePercentage", "Puntos ganados con segundo saque"),
+            ("returnPtsWinPercentage", "Puntos ganados al resto"),
+        )
+        for stat_key, stat_label in serve_labels:
+            under_value = underdog_data["stats"].get(stat_key)
+            fav_value = favorite_data["stats"].get(stat_key)
+            if number(under_value) and number(fav_value):
+                evidence.append(f"{stat_label}: {under_value:.1f}% vs {fav_value:.1f}%")
         if h2h:
             evidence.append(f"H2H registrado: {len(h2h)} partidos")
         if elo_key:
