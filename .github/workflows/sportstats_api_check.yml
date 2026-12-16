@@ -1,0 +1,25 @@
+name: Reyes SportStatsAPI Check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  sportstats-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Validate SportStatsAPI integration syntax
+        run: python -m py_compile sportstats_enrichment.py sportstats_api_check.py
+      - name: Check SportStatsAPI only
+        run: python sportstats_api_check.py
+        env:
+          SPORTSTATSAPI_KEY: ${{ secrets.SPORTSTATSAPI_KEY }}
