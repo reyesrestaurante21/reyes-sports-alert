@@ -327,8 +327,23 @@ def tennis_report():
         if underdog_data["form_rate"] is not None and favorite_data["form_rate"] is not None:
             factors.append(underdog_data["form_rate"] - favorite_data["form_rate"])
             weights.append(0.35)
-        if underdog_data["serve_avg"] is not None and favorite_data["serve_avg"] is not None:
-            factors.append((underdog_data["serve_avg"] - favorite_data["serve_avg"]) / 100)
+        comparable_serve_keys = (
+            "firstServePercentage",
+            "winningOnFirstServePercentage",
+            "winningOnSecondServePercentage",
+            "returnPtsWinPercentage",
+        )
+        shared_serve = [
+            key for key in comparable_serve_keys
+            if number(underdog_data["stats"].get(key))
+            and number(favorite_data["stats"].get(key))
+        ]
+        if shared_serve:
+            serve_diff = sum(
+                underdog_data["stats"][key] - favorite_data["stats"][key]
+                for key in shared_serve
+            ) / len(shared_serve)
+            factors.append(serve_diff / 100)
             weights.append(0.25)
         if underdog_data["surface_rate"] is not None and favorite_data["surface_rate"] is not None:
             factors.append(underdog_data["surface_rate"] - favorite_data["surface_rate"])
