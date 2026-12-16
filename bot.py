@@ -3,6 +3,7 @@ import os
 import time
 import requests
 from tennis_cache import get_cached_profile
+from tennis_enrichment import fetch_live_match_analysis
 
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 LIVE_API_KEY = os.getenv("LIVE_TENNIS_API_KEY")
@@ -337,6 +338,105 @@ def es_break_point(score):
     return None
 
 
+
+def resumen_perfil_live(perfil):
+    if not isinstance(perfil, dict):
+        return ""
+    parts = []
+    rank = perfil.get("ranking")
+    rank_status = str(perfil.get("ranking_status") or "").lower()
+    if isinstance(rank, int) and rank > 0 and rank_status not in ("unranked", "unverified"):
+        parts.append(f"Ranking #{rank}")
+    country = perfil.get("country")
+    if country:
+        parts.append(f"País: {country}")
+    hand = perfil.get("hand")
+    if hand in ("R", "L"):
+        parts.append("Diestro" if hand == "R" else "Zurdo")
+    height = perfil.get("height_cm")
+    if isinstance(height, (int, float)) and height > 0:
+        parts.append(f"Altura: {height:g} cm")
+    return " | ".join(parts)
+
+
+def resumen_saque_partidos(matches):
+    aliases = {
+        "aces": ("acesGm", "aces", "ace"),
+        "dobles faltas": ("doubleFaultsGm", "doubleFaults", "double_faults"),
+        "primer saque dentro": ("firstServeGm",),
+        "intentos primer saque": ("firstServeOfGm",),
+        "puntos ganados primer saque": ("winningOnFirstServeGm",),
+        "puntos jugados primer saque": ("winningOnFirstServeOfGm",),
+        "puntos ganados segundo saque": ("winningOnSecondServeGm",),
+        "puntos jugados segundo saque": ("winningOnSecondServeOfGm",),
+    }
+    totals = {}
+    def walk(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if isinstance(item, (int, float)) and not isinstance(item, bool):
+                    yield str(key), item
+                else:
+                    yield from walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from walk(item)
+    for match in matches:
+        for key, value in walk(match.get("stats") or {}):
+            for label, names in aliases.items():
+                if key in names:
+                    totals[label] = totals.get(label, 0) + value
+    out = []
+    sample = max(1, len(matches))
+    if "aces" in totals:
+        out.append(f"Aces: {totals['aces'] / sample:.1f} por partido")
+    if "dobles faltas" in totals:
+        out.append(f"Dobles faltas: {totals['dobles faltas'] / sample:.1f} por partido")
+    if totals.get("intentos primer saque", 0) > 0 and "primer saque dentro" in totals:
+        out.append(f"Primer saque dentro: {100 * totals['primer saque dentro'] / totals['intentos primer saque']:.1f}%")
+    if totals.get("puntos jugados primer saque", 0) > 0 and "puntos ganados primer saque" in totals:
+        out.append(f"Puntos ganados con 1.er saque: {100 * totals['puntos ganados primer saque'] / totals['puntos jugados primer saque']:.1f}%")
+    if totals.get("puntos jugados segundo saque", 0) > 0 and "puntos ganados segundo saque" in totals:
+        out.append(f"Puntos ganados con 2.º saque: {100 * totals['puntos ganados segundo saque'] / totals['puntos jugados segundo saque']:.1f}%")
+    return out
+
+
+def bloque_analisis_live(p1, p2, perfil1, perfil2):
+    rapid_key = os.getenv("TENNIS_RAPIDAPI_KEY")
+    data, status = fetch_live_match_analysis(
+        rapid_key, p1.get("name"), p2.get("name"), max_recent=5
+    )
+    lines = []
+    for player, profile in ((p1, perfil1), (p2, perfil2)):
+        summary = resumen_perfil_live(profile)
+        if summary:
+            lines.append(f"👤 {player.get('name')}: {summary}")
+    if data:
+        for side, player in (("player1", p1), ("player2", p2)):
+            matches = (data.get("recent") or {}).get(side) or []
+            if matches:
+                wins = sum(1 for match in matches if match.get("outcome") == "Victoria")
+                losses = sum(1 for match in matches if match.get("outcome") == "Derrota")
+                lines.append(f"🎾 {player.get('name')} — últimos {len(matches)}: {wins} ganados, {losses} perdidos")
+                for match in matches:
+                    detail = " | ".join(str(x) for x in (
+                        match.get("date"), match.get("outcome"), match.get("opponent"),
+                        match.get("score"), match.get("tournament")
+                    ) if x)
+                    lines.append(f"   • {detail}")
+                for stat in resumen_saque_partidos(matches):
+                    lines.append(f"   • {stat}")
+        h2h = data.get("h2h") or []
+        if h2h:
+            wins1 = sum(1 for match in h2h if match.get("winner") == data["player1"]["name"])
+            wins2 = sum(1 for match in h2h if match.get("winner") == data["player2"]["name"])
+            lines.append(f"🤝 H2H: {len(h2h)} partidos | {p1.get('name')} {wins1} - {p2.get('name')} {wins2}")
+            for match in h2h[:5]:
+                lines.append(f"   • {match.get('date')}: {match.get('winner')} venció a {match.get('loser')} ({match.get('score') or ''})")
+    if not lines:
+        return ""
+    return "\n".join(lines)
+
 # CONTROL DE DUPLICADOS
 
 def clave_alerta(partido, score, receptor):
@@ -396,21 +496,32 @@ def analizar_partido(partido):
     if clave in ALERTAS_ENVIADAS:
         return
 
-    mensaje = (
-        "🚨 REYES SPORALERT 🚨\n\n"
-        "🎾 OPORTUNIDAD DE BREAK POINT\n\n"
-        "🟢 JUEGOS EMPATADOS\n"
-        "🟢 SOLO NO FAVORITO\n\n"
-        f"👤 No favorito: {no_favorito['nombre']}\n"
-        f"📊 Ranking: {no_favorito['ranking']}\n"
-        f"📈 Diferencia: {no_favorito['diferencia']}\n\n"
-        f"🏆 {partido.get('tournament', 'Torneo no disponible')}\n"
-        f"⚔️ {p1.get('name')} vs {p2.get('name')}\n"
-        f"📊 Sets: {score.get('sets')}\n"
-        f"🎾 Juegos: {score.get('games')}\n"
-        f"🔥 Puntos: {score.get('points')}\n\n"
-        "⚠️ Señal estadística, no garantía de resultado."
-    )
+    perfil1 = obtener_jugador(p1.get("id"))
+    perfil2 = obtener_jugador(p2.get("id"))
+    analisis_extra = bloque_analisis_live(p1, p2, perfil1, perfil2)
+
+    mensaje_partes = [
+        "🚨 REYES SPORALERT 🚨",
+        "",
+        "🎾 OPORTUNIDAD DE BREAK POINT",
+        "",
+        "🟢 JUEGOS EMPATADOS",
+        "🟢 SOLO NO FAVORITO",
+        "",
+        f"👤 No favorito: {no_favorito['nombre']}",
+        f"📊 Ranking: {no_favorito['ranking']}",
+        f"📈 Diferencia: {no_favorito['diferencia']}",
+        "",
+        f"🏆 {partido.get('tournament') or ''}",
+        f"⚔️ {p1.get('name')} vs {p2.get('name')}",
+        f"📊 Sets: {score.get('sets')}",
+        f"🎾 Juegos: {score.get('games')}",
+        f"🔥 Puntos: {score.get('points')}",
+    ]
+    if analisis_extra:
+        mensaje_partes.extend(["", "📚 ANÁLISIS DE JUGADORES", analisis_extra])
+    mensaje_partes.extend(["", "⚠️ Señal estadística, no garantía de resultado."])
+    mensaje = "\n".join(mensaje_partes)
 
     enviados = enviar_a_todos(mensaje)
 
