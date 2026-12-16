@@ -6,6 +6,13 @@ concurrency:
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "daily_reports.py"
+      - "tennis_enrichment.py"
+      - "tennis_cache.py"
+      - ".github/workflows/tennis_daily.yml"
   schedule:
     - cron: "0 11 * * *"
 
