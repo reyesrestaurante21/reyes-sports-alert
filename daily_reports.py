@@ -107,192 +107,174 @@ def parse_time(value):
 
 
 def tennis_report_fallback():
-    """Multi-source FREE fallback: union of calendars plus independent player evidence."""
-    import unicodedata
-    from tennis_enrichment import fetch_daily_matchup_analysis
-    from aces_enrichment import fetch_aces_matchup, save_cache as save_aces_cache
-    from cito_enrichment import save_cito_cache
+    """Procesa cada calendario con datos estadísticos de su propio proveedor."""
+    from cito_enrichment import (
+        fetch_cito_player, fetch_cito_player_form, save_cito_cache
+    )
 
     today = datetime.now(ECUADOR).date()
     rapid, rapid_status = fetch_tennis_enrichment(os.getenv("TENNIS_RAPIDAPI_KEY"), today)
     cito, cito_status = fetch_cito_upcoming(os.getenv("CITOAPI_KEY"), today, limit=100)
     sport, sport_status = fetch_sportstats_matches(os.getenv("SPORTSTATSAPI_KEY"), today)
 
-    def norm(value):
-        value = unicodedata.normalize("NFKD", str(value or ""))
-        value = "".join(ch for ch in value if not unicodedata.combining(ch))
-        return "".join(ch.lower() for ch in value if ch.isalnum())
-
-    def key(a, b):
-        return tuple(sorted((norm(a), norm(b))))
-
-    calendar = {}
-    def add_match(p1, p2, source, start=None, tournament=None, tour=None, surface=None, round_name=None):
-        if not p1 or not p2 or not norm(p1) or not norm(p2):
-            return
-        k = key(p1, p2)
-        if not all(k):
-            return
-        entry = calendar.setdefault(k, {
-            "p1": p1, "p2": p2, "sources": set(),
-            "start": None, "tournament": None, "tour": None,
-            "surface": None, "round": None,
-        })
-        entry["sources"].add(source)
-        if start and (entry["start"] is None or start < entry["start"]):
-            entry["start"] = start
-        for field, value in (("tournament", tournament), ("tour", tour),
-                             ("surface", surface), ("round", round_name)):
-            if value and not entry[field]:
-                entry[field] = value
-
-    for item in cito:
-        add_match(item.get("player1"), item.get("player2"), "Cito",
-                  item.get("start_local"), item.get("tournament"),
-                  item.get("tour"), item.get("surface"), item.get("round"))
-    for item in sport:
-        add_match(item.get("player1"), item.get("player2"), "SportStats",
-                  parse_time(item.get("start_at")), item.get("tournament"),
-                  item.get("tour"), item.get("surface"), item.get("round"))
-    for item in rapid.values():
-        add_match(item.get("source_player1"), item.get("source_player2"), "RapidAPI",
-                  None, None, item.get("tour"), None, None)
-
-    matches = list(calendar.values())
-    matches.sort(key=lambda x: (x["start"] is None, x["start"] or datetime.max.replace(tzinfo=ECUADOR)))
-    rapid_keys = set(rapid.keys())
-    for item in matches:
-        item["rapid_confirmed"] = key(item["p1"], item["p2"]) in rapid_keys
-
     lines = [
-        "🎾 REYES SPORALERT — RESPALDO MULTIFUENTE",
+        "🎾 REYES SPORALERT — ANÁLISIS INDEPENDIENTE",
         f"📅 {today.isoformat()} | Hora de Ecuador",
         f"Calendarios: RapidAPI {rapid_status} | Cito {cito_status} | SportStatsAPI {sport_status}",
-        f"Partidos únicos reunidos: {len(matches)}",
+        "Cada API conserva sus propios partidos y estadísticas; no se cruzan jugadores entre proveedores.",
         "Live Tennis: desactivada por cuota agotada.",
         "",
     ]
-    if not matches:
+
+    candidates = []
+    for item in rapid.values():
+        p1, p2 = item.get("source_player1"), item.get("source_player2")
+        if p1 and p2:
+            candidates.append({
+                "source": "RapidAPI", "p1": p1, "p2": p2,
+                "tour": item.get("tour"), "surface": None,
+                "tournament": None, "start": None,
+            })
+    for item in cito:
+        p1, p2 = item.get("player1"), item.get("player2")
+        if p1 and p2:
+            candidates.append({
+                "source": "Cito", "p1": p1, "p2": p2,
+                "tour": item.get("tour"), "surface": item.get("surface"),
+                "tournament": item.get("tournament"), "start": item.get("start_local"),
+            })
+    # SportStatsAPI se conserva como calendario independiente. No se le atribuyen
+    # estadísticas de otra API ni se usa para completar partidos ajenos.
+    for item in sport:
+        p1, p2 = item.get("player1"), item.get("player2")
+        if p1 and p2:
+            candidates.append({
+                "source": "SportStatsAPI", "p1": p1, "p2": p2,
+                "tour": item.get("tour"), "surface": item.get("surface"),
+                "tournament": item.get("tournament"),
+                "start": parse_time(item.get("start_at")),
+            })
+
+    candidates.sort(key=lambda x: (
+        x["start"] is None,
+        x["start"] or datetime.max.replace(tzinfo=ECUADOR)
+    ))
+    lines.append(f"Partidos independientes encontrados: {len(candidates)}")
+    if not candidates:
         lines.extend([
-            "⚠️ Ninguna de las fuentes gratuitas entregó partidos verificables para hoy.",
-            "No se genera selección ni se inventan estadísticas.",
+            "",
+            "⚠️ Ninguna fuente gratuita entregó cruces verificables para hoy.",
+            "No se generan selecciones ni estadísticas inventadas.",
         ])
         save_cito_cache()
-        save_aces_cache()
         send_telegram("\n".join(lines))
         return
 
-    # Se analizan como máximo dos cruces por revisión para proteger las cuotas FREE.
+    # Máximo dos análisis detallados por ejecución para proteger las cuotas FREE.
     analysed = 0
     rapid_key = os.getenv("TENNIS_RAPIDAPI_KEY")
-    aces_key = os.getenv("ACESAPI_API_KEY")
-    for item in matches:
+    cito_key = os.getenv("CITOAPI_KEY")
+
+    def show_recent(label, recent, provider):
+        if not isinstance(recent, list) or not recent:
+            lines.append(f"📚 Últimos partidos de {label}: no disponibles en {provider}.")
+            return 0
+        wins = losses = 0
+        lines.append(f"📚 Últimos partidos de {label} ({provider}, hasta 5):")
+        for match in recent[:5]:
+            if not isinstance(match, dict):
+                continue
+            outcome = str(match.get("outcome") or match.get("result") or "").lower()
+            if outcome in ("v", "w", "win", "won", "victoria"):
+                wins += 1
+            elif outcome in ("d", "l", "loss", "lost", "derrota"):
+                losses += 1
+            fields = [
+                match.get("date") or match.get("match_date"),
+                match.get("outcome") or match.get("result"),
+                ("vs " + str(match.get("opponent"))) if match.get("opponent") else None,
+                match.get("score"), match.get("tournament"), match.get("surface"),
+                ("ranking rival #" + str(match.get("opponent_rank")))
+                if match.get("opponent_rank") else None,
+            ]
+            detail = " | ".join(str(value) for value in fields if value not in (None, ""))
+            if detail:
+                lines.append("• " + detail)
+        if wins + losses:
+            lines.append(f"Balance registrado: {wins} victorias / {losses} derrotas.")
+        return wins + losses
+
+    for item in candidates:
         if analysed >= 2:
             break
-        p1, p2 = item["p1"], item["p2"]
-        start = item["start"]
-        when = start.strftime("%H:%M") if start else "hora no publicada por las fuentes"
-        sources = ", ".join(sorted(item["sources"]))
+        p1, p2, source = item["p1"], item["p2"], item["source"]
+        start = item.get("start")
+        when = start.strftime("%H:%M") if start else "hora no disponible"
         lines.extend([
             "━━━━━━━━━━━━━━━━",
             f"⚔️ {p1} vs {p2}",
-            f"🕒 {when} | {item['tournament'] or 'torneo no confirmado'}",
-            f"🏟️ {item['tour'] or 'tour no indicado'} | {item['surface'] or 'superficie no indicada'}",
-            f"Verificación de calendario: {sources}",
+            f"🕒 {when} | {item.get('tournament') or 'torneo no confirmado'}",
+            f"🏟️ {item.get('tour') or 'tour no indicado'} | {item.get('surface') or 'superficie no indicada'}",
+            f"📡 Calendario y fuente de datos: {source}",
         ])
-        if item["rapid_confirmed"]:
-            lines.append("✓ RapidAPI también reconoce este cruce.")
-        else:
-            lines.append("• RapidAPI no confirmó este cruce; se conserva solo la fuente de calendario indicada.")
 
-        data, rapid_detail_status = fetch_daily_matchup_analysis(
-            rapid_key, p1, p2, max_recent=5
-        )
-        aces, aces_status = fetch_aces_matchup(
-            aces_key, p1, p2, item["surface"], item["tour"]
-        )
-        players = (data or {}).get("players") or {}
-        p1_data, p2_data = players.get("p1"), players.get("p2")
+        if source == "RapidAPI":
+            data, status = fetch_daily_matchup_analysis(
+                rapid_key, p1, p2, max_recent=5
+            )
+            players = (data or {}).get("players") or {}
+            for label, player_key in ((p1, "p1"), (p2, "p2")):
+                player = players.get(player_key) or {}
+                profile = player.get("profile") or {}
+                rank = profile.get("current_rank") or profile.get("ranking") or profile.get("rank")
+                if isinstance(rank, (int, float)) and rank > 0:
+                    lines.append(f"🏅 {label} — ranking: #{int(rank)} (RapidAPI).")
+                recent = player.get("recent") or []
+                show_recent(label, recent, "RapidAPI")
+                stats = player.get("recent_stats") or {}
+                first_in = stats.get("firstServePercentage")
+                first_won = stats.get("winningOnFirstServePercentage")
+                if isinstance(first_in, (int, float)):
+                    lines.append(f"🎾 Primer saque dentro: {first_in}%.")
+                if isinstance(first_won, (int, float)):
+                    lines.append(f"🎾 Puntos ganados con primer saque: {first_won}%.")
+            h2h = (data or {}).get("h2h") or []
+            if h2h:
+                lines.append(f"🤝 Enfrentamientos directos registrados: {len(h2h)}.")
+            lines.append(f"Estado de consulta RapidAPI: {status}.")
 
-        def aces_profile(profile):
-            if not isinstance(profile, dict):
-                return {}
-            player = profile.get("player") if isinstance(profile.get("player"), dict) else {}
-            ranking = profile.get("ranking") if isinstance(profile.get("ranking"), dict) else {}
-            rank = ranking.get("rank") or profile.get("rank")
-            if isinstance(rank, str) and rank.isdigit():
-                rank = int(rank)
-            recent = profile.get("recent_matches") or []
-            return {"rank": rank if isinstance(rank, (int, float)) else None,
-                    "recent": recent, "player": player}
-
-        def aces_recent_lines(label, profile):
-            output = []
-            if not isinstance(profile, dict):
-                return output
-            player_info = profile.get("player") or {}
-            player_id = player_info.get("player_id")
-            for match in (profile.get("recent_matches") or [])[:5]:
-                if not isinstance(match, dict):
-                    continue
-                winner_id = match.get("winner_id")
-                p1_id = match.get("player1_id")
-                p2_id = match.get("player2_id")
-                opponent = match.get("opponent_name") or match.get("opponent")
-                if not opponent:
-                    if str(p1_id) == str(player_id):
-                        opponent = match.get("player2_name") or match.get("player2")
-                    elif str(p2_id) == str(player_id):
-                        opponent = match.get("player1_name") or match.get("player1")
-                result = ("V" if winner_id is not None and str(winner_id) == str(player_id)
-                          else "D" if winner_id is not None else None)
-                fields = [match.get("match_date") or match.get("date"), result,
-                          ("vs " + str(opponent)) if isinstance(opponent, str) else None,
-                          match.get("score"), match.get("tournament"), match.get("surface")]
-                detail = " | ".join(str(value) for value in fields if value)
-                if detail:
-                    output.append("• " + detail)
-            return output
-
-        a1 = aces_profile((aces or {}).get("player1"))
-        a2 = aces_profile((aces or {}).get("player2"))
-        for label, rapid_player, aces_data in ((p1, p1_data, a1), (p2, p2_data, a2)):
-            rank = aces_data.get("rank")
-            if rank is not None:
-                lines.append(f"🏅 {label} — ranking actual: #{int(rank)} (AcesAPI)")
-            else:
-                lines.append(f"🏅 {label} — ranking actual: no disponible.")
-
-            recent = (rapid_player or {}).get("recent") or []
-            if recent:
-                lines.append(f"📚 Últimos partidos de {label} (RapidAPI, hasta 5):")
-                for match in recent[:5]:
-                    detail = " | ".join(str(value) for value in (
-                        match.get("date"), match.get("outcome"),
-                        "vs " + str(match.get("opponent")) if match.get("opponent") else None,
-                        match.get("score"), match.get("tournament"), match.get("surface")
-                    ) if value)
-                    if detail:
-                        lines.append("• " + detail)
-            else:
-                aces_lines = aces_recent_lines(label, (aces or {}).get("player1" if label == p1 else "player2"))
-                if aces_lines:
-                    lines.append(f"📚 Últimos partidos de {label} (AcesAPI, hasta 5):")
-                    lines.extend(aces_lines)
+        elif source == "Cito":
+            for label in (p1, p2):
+                player_id, profile, profile_status = fetch_cito_player(cito_key, label)
+                rank = None
+                if isinstance(profile, dict):
+                    rank = profile.get("current_rank")
+                    if not isinstance(rank, (int, float)):
+                        rank = profile.get("last_rank")
+                if isinstance(rank, (int, float)) and rank > 0:
+                    lines.append(f"🏅 {label} — ranking: #{int(rank)} (Cito).")
+                if player_id:
+                    form, form_status = fetch_cito_player_form(cito_key, player_id, limit=5)
+                    show_recent(label, form, "Cito")
+                    lines.append(f"Estado de perfil/formulario Cito: {profile_status} / {form_status}.")
                 else:
-                    lines.append(f"📚 Últimos partidos de {label}: no disponibles en las fuentes consultadas.")
+                    lines.append(f"📚 Historial de {label}: no disponible en Cito ({profile_status}).")
 
-        analysed += 1
+        else:
+            lines.append(
+                "ℹ️ SportStatsAPI confirma este cruce en su calendario, "
+                "pero no se atribuyen estadísticas de otras fuentes."
+            )
         analysed += 1
 
     lines.extend([
         "",
-        "Fuentes gratuitas combinadas por nombres; los IDs de cada proveedor se mantienen separados.",
-        "Los datos ausentes se indican como no disponibles. No se reportan lesiones sin fuente verificable.",
+        "Regla Reyes: el ranking inferior por sí solo no convierte a un jugador en sorpresa.",
+        "Se valora su forma reciente y la calidad de sus rivales cuando esos datos existen.",
+        "Los campos ausentes se omiten; no se mezclan identidades ni estadísticas entre APIs.",
         "⚠️ Informe estadístico; no garantiza resultados.",
     ])
     save_cito_cache()
-    save_aces_cache()
     send_telegram("\n".join(lines))
 
 def tennis_report():
