@@ -495,33 +495,174 @@ def revisar_alertas():
     print("✅ Análisis terminado.")
 
 
+
+# CITO LIVE: segundo proveedor independiente de marcador/puntos.
+CITO_KEY = os.getenv("CITOAPI_KEY")
+CITO_BASE = "https://api.citoapi.com/api/v1/tennis"
+
+def cito_get(path, params=None):
+    if not CITO_KEY:
+        return None
+    try:
+        r = requests.get(
+            f"{CITO_BASE}/{path.lstrip('/')}",
+            headers={"x-api-key": CITO_KEY},
+            params=params or {},
+            timeout=20,
+        )
+        if r.status_code == 429:
+            print("Cito API: límite 429; se continúa con los demás proveedores.")
+            return None
+        r.raise_for_status()
+        age = r.headers.get("X-Cito-Data-Age-Seconds")
+        if age is not None and float(age) > 120:
+            print(f"Cito: marcador descartado por antigüedad ({age}s).")
+            return None
+        payload = r.json()
+        return payload if isinstance(payload, dict) and payload.get("success") is not False else None
+    except Exception as exc:
+        print(f"Cito API no disponible: {type(exc).__name__}: {exc}")
+        return None
+
+def cito_rank(player):
+    rank = player.get("current_rank") or player.get("rank")
+    if isinstance(rank, (int, float)) and not isinstance(rank, bool) and rank > 0:
+        return int(rank)
+    pid = player.get("id")
+    if not pid:
+        return None
+    profile = cito_get(f"players/{pid}")
+    if not profile:
+        return None
+    rank = profile.get("current_rank")
+    if rank is None:
+        rank = profile.get("last_rank")
+    return int(rank) if isinstance(rank, (int, float)) and not isinstance(rank, bool) and rank > 0 else None
+
+def cito_break_point(match):
+    # El marcador actual y el servidor deben venir explícitos del mismo proveedor.
+    score = str(match.get("point_score") or match.get("game_score") or "").strip().upper()
+    server = match.get("server")
+    if server not in (1, 2):
+        return None
+    if match.get("is_tiebreak") is True or match.get("status") not in ("live", "LIVE", "in_progress", "IN_PROGRESS"):
+        return None
+    sep = ":" if ":" in score else "-" if "-" in score else None
+    if not sep:
+        return None
+    bits = [x.strip() for x in score.split(sep)]
+    if len(bits) != 2:
+        return None
+    values = {"0": 0, "15": 1, "30": 2, "40": 3, "A": 4, "AD": 4}
+    if bits[0] not in values or bits[1] not in values:
+        return None
+    a, b = values[bits[0]], values[bits[1]]
+    receiver = 2 if server == 1 else 1
+    rp, sp = (b, a) if receiver == 2 else (a, b)
+    if (rp == 3 and sp < 3) or (rp == 4 and sp == 3):
+        return receiver
+    return None
+
+def cito_games_tied(match):
+    sets = match.get("sets")
+    if not isinstance(sets, list) or not sets:
+        return False
+    current = sets[-1]
+    if not isinstance(current, dict):
+        return False
+    a = current.get("player1_games")
+    b = current.get("player2_games")
+    return isinstance(a, int) and isinstance(b, int) and a == b
+
+def revisar_cito():
+    if not CITO_KEY:
+        print("Cito: CITOAPI_KEY no configurada; proveedor omitido.")
+        return
+    payload = cito_get("matches/live", {"include": "point_history"})
+    if not payload:
+        print("Cito: no se obtuvo el tablero live.")
+        return
+    rows = payload.get("items")
+    if not isinstance(rows, list):
+        print("Cito: formato de tablero no reconocido.")
+        return
+    print(f"Cito: {len(rows)} partidos live revisados.")
+    for match in rows:
+        try:
+            if not isinstance(match, dict) or match.get("is_simulated") is True:
+                continue
+            receiver = cito_break_point(match)
+            if receiver is None or not cito_games_tied(match):
+                continue
+            p1, p2 = match.get("player1"), match.get("player2")
+            if not isinstance(p1, dict) or not isinstance(p2, dict):
+                continue
+            r1, r2 = cito_rank(p1), cito_rank(p2)
+            if not r1 or not r2:
+                continue
+            gap = abs(r1-r2)
+            if not DIFERENCIA_MINIMA <= gap <= DIFERENCIA_MAXIMA:
+                continue
+            nf_side = 1 if r1 > r2 else 2
+            if receiver != nf_side:
+                continue
+            key = ("cito", match.get("id"), receiver, match.get("current_set"),
+                   str(match.get("sets")), match.get("game_score"), match.get("point_score"))
+            if key in ALERTAS_ENVIADAS:
+                continue
+            nf = p1 if nf_side == 1 else p2
+            msg = "\n".join([
+                "🚨 REYES SPORALERT — ALERTA EN VIVO",
+                "",
+                "🎾 BREAK POINT DEL NO FAVORITO",
+                "",
+                "🟢 Juegos actuales empatados",
+                "🟢 Break point confirmado por Cito",
+                "🟢 No favorito identificado por ranking",
+                "",
+                f"👤 No favorito: {nf.get('name') or 'Nombre no disponible'}",
+                f"📊 Ranking: #{max(r1,r2)}",
+                f"📈 Diferencia de ranking: {gap} posiciones",
+                "",
+                f"🏆 {match.get('tournament_name')}" if match.get("tournament_name") else "",
+                f"⚔️ {p1.get('name')} vs {p2.get('name')}",
+                f"📊 Sets: {match.get('sets')}" if match.get("sets") else "",
+                f"🎾 Puntos: {match.get('point_score') or match.get('game_score')}",
+                "",
+                "📡 Fuente: Cito API (marcador y puntos del mismo proveedor).",
+                "⚠️ Señal estadística; no garantiza el resultado."
+            ])
+            msg = "\n".join(line for line in msg.split("\n") if line is not None)
+            if enviar_a_todos(msg) > 0:
+                ALERTAS_ENVIADAS.add(key)
+                print(f"CITO BREAK POINT VALIDADO: {match.get('id')}")
+        except Exception as exc:
+            print(f"Cito: partido omitido ({type(exc).__name__}: {exc})")
+
 # INICIO
 
 def main():
-    if os.getenv("DISABLE_LIVE_TENNIS", "true").lower() in ("1", "true", "yes", "on"):
-        print("Live Tennis está temporalmente desactivada; no se consultan endpoints ni se consumen créditos.")
-        print("Las alertas de puntos en vivo quedan pausadas: Cito y SportStatsAPI FREE no entregan el detalle punto a punto necesario para detectar break points.")
-        return
-
     if not TOKEN:
         raise RuntimeError("Falta TELEGRAM_TOKEN")
-
-    if not LIVE_API_KEY:
-        raise RuntimeError("Falta LIVE_TENNIS_API_KEY")
-
     if not CHAT_IDS:
         raise RuntimeError("Falta TELEGRAM_CHAT_ID en GitHub Secrets")
 
     print("🏆 REYES SPORALERT ACTIVADO")
-    print("⏱️ Una revisión por ejecución")
-    print("🎾 Solo no favoritos")
-    print("📊 Diferencia de ranking: 100-500")
-    print("🟢 Juegos empatados")
-    print("🚨 Break Point obligatorio")
-    print("🌎 Competiciones: todas")
-    print("🔓 API: FREE")
+    print("⏱️ Revisión horaria mediante GitHub Actions")
+    print("🎾 Proveedores independientes: Cito y Live Tennis")
+    print("📊 Filtro ranking 100-500 | juegos empatados | break point")
+    print("⚠️ Cada proveedor solo alerta con datos completos y propios")
 
-    revisar_alertas()
+    revisar_cito()
+
+    if os.getenv("DISABLE_LIVE_TENNIS", "true").lower() not in ("1", "true", "yes", "on"):
+        if LIVE_API_KEY:
+            print("Consultando Live Tennis...")
+            revisar_alertas()
+        else:
+            print("Live Tennis omitida: falta LIVE_TENNIS_API_KEY.")
+    else:
+        print("Live Tennis desactivada por configuración; Cito sigue activo.")
 
     print("✅ Revisión terminada.")
 
