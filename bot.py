@@ -3,6 +3,8 @@ import os
 import time
 import json
 import requests
+import re
+from datetime import datetime, timezone
 from tennis_cache import get_cached_profile
 
 TOKEN = os.getenv("TELEGRAM_TOKEN")
@@ -656,6 +658,154 @@ def revisar_cito():
         except Exception as exc:
             print(f"Cito: partido omitido ({type(exc).__name__}: {exc})")
 
+
+# MOVIODDS: cuotas live gratuitas + marcador del mismo proveedor.
+# No se mezclan cuotas con marcadores de Cito/Live Tennis.
+MOVIODDS_KEY = os.getenv("MOVIODDS_API_KEY")
+MOVIODDS_URL = "https://moviodds.com/odds"
+
+def moviodds_get_live_tennis():
+    if not MOVIODDS_KEY:
+        print("MoviOdds omitida: falta MOVIODDS_API_KEY.")
+        return []
+    try:
+        response = requests.get(
+            MOVIODDS_URL,
+            params={"sport": "tennis", "in_play": 1},
+            headers={"X-API-Key": MOVIODDS_KEY, "Accept-Encoding": "gzip"},
+            timeout=30,
+        )
+        if response.status_code == 401:
+            print("MoviOdds: API key ausente o inválida.")
+            return []
+        if response.status_code == 429:
+            print("MoviOdds: límite de solicitudes alcanzado.")
+            return []
+        response.raise_for_status()
+        payload = response.json()
+        rows = payload.get("matches") if isinstance(payload, dict) else None
+        return rows if isinstance(rows, list) else []
+    except Exception as exc:
+        print(f"MoviOdds no disponible: {type(exc).__name__}: {exc}")
+        return []
+
+def moviodds_fresh(match):
+    stamp = match.get("polled_at")
+    if not isinstance(stamp, str):
+        return False
+    try:
+        observed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        if observed.tzinfo is None:
+            observed = observed.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - observed).total_seconds()
+        return -30 <= age <= 120
+    except (TypeError, ValueError):
+        return False
+
+def moviodds_current_set(score_text):
+    # Ejemplo documentado: "6-4,2-3"; el último par es el set en curso.
+    if not isinstance(score_text, str) or not score_text.strip():
+        return None
+    pairs = re.findall(r"(\d+)\s*[-:]\s*(\d+)", score_text)
+    if not pairs:
+        return None
+    try:
+        a, b = map(int, pairs[-1])
+    except (TypeError, ValueError):
+        return None
+    if not (0 <= a <= 7 and 0 <= b <= 7):
+        return None
+    return len(pairs), a, b
+
+def moviodds_match_winner_quotes(match):
+    quotes = match.get("quotes")
+    if not isinstance(quotes, list):
+        return []
+    result = []
+    for quote in quotes:
+        if not isinstance(quote, dict):
+            continue
+        if str(quote.get("group_id")) != "67":
+            continue
+        if str(quote.get("phase") or "").lower() != "inplay":
+            continue
+        if quote.get("suspended") is True:
+            continue
+        label = str(quote.get("label") or "").strip()
+        odds = quote.get("odds_dec")
+        if not label or isinstance(odds, bool) or not isinstance(odds, (int, float)) or odds <= 1.0:
+            continue
+        result.append((label, float(odds)))
+    return result
+
+def revisar_movi_odds():
+    matches = moviodds_get_live_tennis()
+    print(f"MoviOdds: {len(matches)} partidos de tenis en vivo revisados.")
+    for match in matches:
+        try:
+            if not isinstance(match, dict) or match.get("in_play") is not True:
+                continue
+            if not moviodds_fresh(match):
+                continue
+            home = str(match.get("home") or "").strip()
+            away = str(match.get("away") or "").strip()
+            if not home or not away:
+                continue
+            parsed = moviodds_current_set(match.get("score"))
+            if not parsed:
+                continue
+            set_number, home_games, away_games = parsed
+            quotes = moviodds_match_winner_quotes(match)
+            by_name = {name.casefold(): odds for name, odds in quotes}
+            home_odds = by_name.get(home.casefold())
+            away_odds = by_name.get(away.casefold())
+            if home_odds is None or away_odds is None or home_odds == away_odds:
+                continue
+
+            # Mayor cuota decimal = menos favorito según mercado live.
+            if home_odds > away_odds:
+                underdog, underdog_odds = home, home_odds
+                lead = home_games - away_games
+            else:
+                underdog, underdog_odds = away, away_odds
+                lead = away_games - home_games
+
+            if underdog_odds <= 1.50 or lead < 2:
+                continue
+            fixture = str(match.get("id") or "")
+            if not fixture:
+                continue
+            key = ("movi_underdog_advantage", fixture, set_number, underdog.casefold())
+            if key in ALERTAS_ENVIADAS:
+                continue
+
+            msg = "\n".join([
+                "🚨 REYES SPORALERT — ALERTA EN VIVO",
+                "",
+                "🎾 UNDERDOG EN VENTAJA",
+                "",
+                "🟢 No favorito identificado por cuota live",
+                "🟢 Cuota en vivo superior a 1.50",
+                f"🟢 Ventaja de {lead} juegos en el set actual",
+                "",
+                f"👤 No favorito: {underdog}",
+                f"💹 Cuota live: {underdog_odds:.2f}",
+                f"🏆 {match.get('league')}" if match.get("league") else "",
+                f"⚔️ {home} vs {away}",
+                f"📊 Set {set_number}: {home_games}-{away_games}",
+                f"🕒 Última confirmación de cuota: {match.get('polled_at')}",
+                "",
+                "📡 Fuente: MoviOdds / bet365 (marcador y cuotas del mismo proveedor).",
+                "⚠️ Señal estadística; no garantiza el resultado."
+            ])
+            msg = "\n".join(line for line in msg.split("\n") if line)
+            if enviar_a_todos(msg) > 0:
+                ALERTAS_ENVIADAS.add(key)
+                print(f"MOVIODDS UNDERDOG VALIDADO: {fixture} | {underdog} | {home_games}-{away_games}")
+        except Exception as exc:
+            print(f"MoviOdds: partido omitido ({type(exc).__name__}: {exc})")
+
+
 # INICIO
 
 def main():
@@ -667,11 +817,12 @@ def main():
 
     print("🏆 REYES SPORALERT ACTIVADO")
     print("⏱️ Revisión horaria mediante GitHub Actions")
-    print("🎾 Proveedores independientes: Cito y Live Tennis")
+    print("🎾 Proveedores independientes: Cito, Live Tennis y MoviOdds")
     print("📊 Filtro ranking 100-500 | juegos empatados | break point")
     print("⚠️ Cada proveedor solo alerta con datos completos y propios")
 
     revisar_cito()
+    revisar_movi_odds()
 
     if os.getenv("DISABLE_LIVE_TENNIS", "true").lower() not in ("1", "true", "yes", "on"):
         if LIVE_API_KEY:
