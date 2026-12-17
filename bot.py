@@ -659,145 +659,152 @@ def revisar_cito():
             print(f"Cito: partido omitido ({type(exc).__name__}: {exc})")
 
 
-# CITO LIVE ODDS: cuotas in-play del proveedor ya conectado.
-# El marcador y las cuotas se cruzan únicamente dentro de Cito mediante match_id.
-# Si la cuenta no tiene acceso al endpoint de cuotas, se omite esta señal sin afectar Break Point.
+# RAPIDAPI LIVE ODDS: proveedor ya conectado; scores y cuotas del mismo API.
+RAPIDAPI_KEY = os.getenv("TENNIS_RAPIDAPI_KEY")
+RAPIDAPI_HOST = "tennis-api-atp-wta-itf.p.rapidapi.com"
+RAPIDAPI_BASE = "https://tennis-api-atp-wta-itf.p.rapidapi.com"
 
-def cito_name_key(value):
-    return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
+def rapidapi_live_get(path, params=None):
+    if not RAPIDAPI_KEY:
+        print("RapidAPI Live Odds: falta TENNIS_RAPIDAPI_KEY.")
+        return None
+    try:
+        response = requests.get(
+            f"{RAPIDAPI_BASE}/tennis/v2/extend/api/{path.lstrip('/')}",
+            headers={
+                "X-RapidAPI-Key": RAPIDAPI_KEY,
+                "X-RapidAPI-Host": RAPIDAPI_HOST,
+            },
+            params=params or {},
+            timeout=20,
+        )
+        if response.status_code in (401, 403, 404, 429):
+            print(f"RapidAPI Live Odds: endpoint no disponible (HTTP {response.status_code}).")
+            return None
+        response.raise_for_status()
+        payload = response.json()
+        return payload if isinstance(payload, dict) and payload.get("success") is not False else None
+    except (requests.RequestException, ValueError, TypeError) as exc:
+        print(f"RapidAPI Live Odds: consulta omitida ({type(exc).__name__}).")
+        return None
 
-def cito_live_odds_quotes(item):
-    """Devuelve pares de cuotas H2H de un mismo bookmaker y solo si están in-play."""
-    candidates = []
-    by_bookmaker = item.get("quotes_by_bookmaker")
-    if isinstance(by_bookmaker, dict):
-        for bookmaker, markets in by_bookmaker.items():
-            if not isinstance(markets, dict):
+def rapidapi_score_current_set(score_text):
+    if not isinstance(score_text, str) or not score_text.strip():
+        return None
+    pairs = re.findall(r"(\d+)\s*[-:]\s*(\d+)", score_text)
+    if not pairs:
+        return None
+    try:
+        a, b = map(int, pairs[-1])
+    except (TypeError, ValueError):
+        return None
+    if not (0 <= a <= 7 and 0 <= b <= 7):
+        return None
+    return len(pairs), a, b
+
+def rapidapi_match_winner_quotes(payload):
+    """Solo mercado ganador del partido, cuotas in-play y timestamp reciente."""
+    root = payload.get("result")
+    if not isinstance(root, dict):
+        return []
+    now = time.time()
+    quotes = []
+    for market_name, bookmakers in root.items():
+        market_key = re.sub(r"[^a-z]", "", str(market_name).casefold())
+        if not any(token in market_key for token in ("matchwinner", "fulltimeresult", "winner")):
+            continue
+        if not isinstance(bookmakers, dict):
+            continue
+        for bookmaker, quote in bookmakers.items():
+            if not isinstance(quote, dict) or str(quote.get("oddType") or "").lower() != "inplay":
                 continue
-            h2h = markets.get("h2h")
-            if not isinstance(h2h, dict) or h2h.get("in_play") is not True:
+            try:
+                p1 = float(quote.get("od1"))
+                p2 = float(quote.get("od2"))
+                stamp = float(quote.get("addTime"))
+            except (TypeError, ValueError):
                 continue
-            a, b = h2h.get("player1_odds"), h2h.get("player2_odds")
-            if (isinstance(a, (int, float)) and not isinstance(a, bool)
-                    and isinstance(b, (int, float)) and not isinstance(b, bool)
-                    and a > 1.0 and b > 1.0):
-                candidates.append((str(bookmaker), float(a), float(b)))
-    if candidates:
-        return candidates
-
-    # Algunas respuestas compactas exponen un único mercado H2H en la raíz.
-    h2h = item.get("h2h")
-    bookmaker = item.get("bookmaker")
-    if isinstance(h2h, dict) and h2h.get("in_play") is True and bookmaker:
-        a, b = h2h.get("player1_odds"), h2h.get("player2_odds")
-        if (isinstance(a, (int, float)) and not isinstance(a, bool)
-                and isinstance(b, (int, float)) and not isinstance(b, bool)
-                and a > 1.0 and b > 1.0):
-            return [(str(bookmaker), float(a), float(b))]
-    return []
+            age = now - stamp
+            if p1 <= 1.0 or p2 <= 1.0 or age < -30 or age > 180:
+                continue
+            quotes.append((str(bookmaker), p1, p2, int(age)))
+    return quotes
 
 def revisar_cito_live_underdog():
-    if not CITO_KEY:
-        print("Cito Live Odds: falta CITOAPI_KEY; señal omitida.")
+    # Tres revisiones diarias para respetar la cuota gratuita de RapidAPI.
+    # Horas UTC 03, 11 y 19 = 22:00, 06:00 y 14:00 en Ecuador.
+    manual = os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    if not manual and datetime.now(timezone.utc).hour not in (3, 11, 19):
+        print("RapidAPI Live Odds: revisión omitida por horario de cuota gratuita.")
+        return
+    if not RAPIDAPI_KEY:
+        print("RapidAPI Live Odds: falta TENNIS_RAPIDAPI_KEY; señal omitida.")
         return
 
-    # Marcador y cuotas se obtienen del mismo proveedor y se vinculan por ID.
-    score_payload = cito_get("matches/live")
-    odds_payload = cito_get("odds/live", {"odds_format": "decimal"})
-    if not isinstance(score_payload, dict) or not isinstance(odds_payload, dict):
-        print("Cito Live Odds: no se pudo obtener marcador/cuotas; señal omitida.")
+    board = rapidapi_live_get("events/live")
+    events = board.get("results") if isinstance(board, dict) else None
+    if not isinstance(events, list):
+        print("RapidAPI Live Odds: tablero live no disponible.")
         return
 
-    score_rows = score_payload.get("items")
-    odds_rows = odds_payload.get("items")
-    if not isinstance(score_rows, list) or not isinstance(odds_rows, list):
-        print("Cito Live Odds: formato de respuesta no reconocido; señal omitida.")
-        return
+    candidates = []
+    for event in events:
+        if not isinstance(event, dict) or str(event.get("status") or "").casefold() != "inplay":
+            continue
+        parsed = rapidapi_score_current_set(event.get("score"))
+        if not parsed:
+            continue
+        set_number, g1, g2 = parsed
+        if abs(g1 - g2) >= 2:
+            candidates.append((event, set_number, g1, g2))
 
-    live_by_id = {
-        str(row.get("id")): row for row in score_rows
-        if isinstance(row, dict) and row.get("id") is not None
-        and str(row.get("status") or "").lower() in ("live", "in_progress", "in progress")
-    }
-    print(f"Cito Live Odds: {len(odds_rows)} cotizaciones revisadas; {len(live_by_id)} marcadores live.")
+    print(
+        f"RapidAPI Live Odds: {len(events)} partidos live; "
+        f"{len(candidates)} con ventaja de al menos 2 juegos en el set actual."
+    )
 
-    for odd_match in odds_rows:
+    # 10 eventos como máximo por revisión: 1 tablero + hasta 10 precios.
+    # Con tres revisiones/día se reserva margen dentro del plan gratuito de 50/día.
+    for event, set_number, g1, g2 in candidates[:10]:
         try:
-            if not isinstance(odd_match, dict) or odd_match.get("live") is not True:
+            event_id = event.get("id")
+            if event_id is None:
                 continue
-            match_id = odd_match.get("match_id")
-            if match_id is None:
+            odds_payload = rapidapi_live_get(
+                f"event/recent-odds/get/{event_id}", {"inplay": "true"}
+            )
+            if not odds_payload:
                 continue
-            match = live_by_id.get(str(match_id))
-            if not isinstance(match, dict):
-                continue
-
-            p1, p2 = match.get("player1"), match.get("player2")
-            if not isinstance(p1, dict) or not isinstance(p2, dict):
-                continue
-            score_name1, score_name2 = p1.get("name"), p2.get("name")
-            home = odd_match.get("home")
-            away = odd_match.get("away")
-            if not isinstance(home, dict) or not isinstance(away, dict):
-                continue
-            odds_name1, odds_name2 = home.get("name"), away.get("name")
-            if not all((score_name1, score_name2, odds_name1, odds_name2)):
-                continue
-
-            # No se adivina el orden de jugadores: debe coincidir exactamente.
-            key1, key2 = cito_name_key(score_name1), cito_name_key(score_name2)
-            home_key, away_key = cito_name_key(odds_name1), cito_name_key(odds_name2)
-            if key1 == home_key and key2 == away_key:
-                odds_p1_side = 1
-            elif key1 == away_key and key2 == home_key:
-                odds_p1_side = 2
-            else:
-                continue
-
-            sets = match.get("sets")
-            if not isinstance(sets, list) or not sets or not isinstance(sets[-1], dict):
-                continue
-            current = sets[-1]
-            g1, g2 = current.get("player1_games"), current.get("player2_games")
-            if (not isinstance(g1, int) or isinstance(g1, bool)
-                    or not isinstance(g2, int) or isinstance(g2, bool)
-                    or g1 < 0 or g2 < 0):
-                continue
-
-            quotes = cito_live_odds_quotes(odd_match)
+            quotes = rapidapi_match_winner_quotes(odds_payload)
             if not quotes:
                 continue
 
-            # Se procesa cada casa por separado; nunca se combinan precios.
-            for bookmaker, home_odds, away_odds in quotes:
-                if home_odds == away_odds:
+            player1 = event.get("player1") or {}
+            player2 = event.get("player2") or {}
+            name1 = player1.get("name") or event.get("participant1")
+            name2 = player2.get("name") or event.get("participant2")
+            if not name1 or not name2:
+                continue
+
+            # El tablero live define el orden de los jugadores: od1 / od2.
+            for bookmaker, odds1, odds2, age in quotes:
+                if odds1 == odds2:
                     continue
-                if odds_p1_side == 1:
-                    p1_odds, p2_odds = home_odds, away_odds
+                if odds1 > odds2:
+                    underdog_name, underdog_odds, lead = name1, odds1, g1 - g2
                 else:
-                    p1_odds, p2_odds = away_odds, home_odds
-
-                if p1_odds > p2_odds:
-                    underdog, underdog_odds, lead = p1, p1_odds, g1 - g2
-                else:
-                    underdog, underdog_odds, lead = p2, p2_odds, g2 - g1
-
+                    underdog_name, underdog_odds, lead = name2, odds2, g2 - g1
                 if underdog_odds <= 1.50 or lead < 2:
                     continue
 
-                set_number = current.get("set_number")
-                if not isinstance(set_number, int) or set_number < 1:
-                    set_number = len(sets)
-                stable_id = str(match_id)
-                dedupe_key = (
-                    "cito_live_underdog", stable_id, set_number,
-                    str(underdog.get("id") or underdog.get("name")),
-                    bookmaker.casefold()
+                key = (
+                    "rapidapi_live_underdog", str(event_id), set_number,
+                    str(underdog_name).casefold(), bookmaker.casefold()
                 )
-                if dedupe_key in ALERTAS_ENVIADAS:
+                if key in ALERTAS_ENVIADAS:
                     continue
 
-                tournament = match.get("tournament_name") or odd_match.get("tournament")
+                tournament = event.get("league")
                 msg_parts = [
                     "🚨 REYES SPORALERT — ALERTA EN VIVO",
                     "",
@@ -807,27 +814,30 @@ def revisar_cito_live_underdog():
                     "🟢 Cuota en vivo superior a 1.50",
                     f"🟢 Ventaja de {lead} juegos en el set actual",
                     "",
-                    f"👤 No favorito: {underdog.get('name')}",
+                    f"👤 No favorito: {underdog_name}",
                     f"💹 Cuota live: {underdog_odds:.2f}",
                     f"🏦 Casa: {bookmaker}",
                     f"🏆 {tournament}" if tournament else "",
-                    f"⚔️ {score_name1} vs {score_name2}",
+                    f"⚔️ {name1} vs {name2}",
                     f"📊 Set {set_number}: {g1}-{g2}",
+                    f"🕒 Antigüedad de la cuota: {age}s",
                     "",
-                    "📡 Fuente: Cito API (cuotas y marcador vinculados por ID del partido).",
+                    "📡 Fuente: RapidAPI Tennis (marcador y cuotas del mismo proveedor).",
                     "⚠️ Señal estadística; no garantiza el resultado."
                 ]
                 message = "\n".join(part for part in msg_parts if part)
                 if enviar_a_todos(message) > 0:
-                    ALERTAS_ENVIADAS.add(dedupe_key)
+                    ALERTAS_ENVIADAS.add(key)
                     print(
-                        f"CITO LIVE UNDERDOG VALIDADO: {stable_id} | "
-                        f"{underdog.get('name')} | {underdog_odds:.2f} | "
+                        f"RAPIDAPI LIVE UNDERDOG VALIDADO: {event_id} | "
+                        f"{underdog_name} | {underdog_odds:.2f} | "
                         f"{g1}-{g2} | {bookmaker}"
                     )
         except Exception as exc:
-            print(f"Cito Live Odds: partido omitido ({type(exc).__name__}: {exc})")
+            print(f"RapidAPI Live Odds: evento omitido ({type(exc).__name__}: {exc})")
 
+    if len(candidates) > 10:
+        print(f"RapidAPI Live Odds: {len(candidates) - 10} candidatos fuera del límite de consultas de esta revisión.")
 
 # INICIO
 
@@ -840,7 +850,7 @@ def main():
 
     print("🏆 REYES SPORALERT ACTIVADO")
     print("⏱️ Revisión horaria mediante GitHub Actions")
-    print("🎾 Proveedores independientes: Cito y Live Tennis")
+    print("🎾 Proveedores independientes: Live Tennis, Cito y RapidAPI")
     print("📊 Señales separadas: Break Point y no favorito con ventaja por cuota live")
     print("⚠️ Cada proveedor solo alerta con datos completos y propios")
 
