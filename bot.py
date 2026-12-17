@@ -730,7 +730,7 @@ def rapidapi_match_winner_quotes(payload):
             quotes.append((str(bookmaker), p1, p2, int(age)))
     return quotes
 
-def revisar_cito_live_underdog():
+def revisar_rapidapi_live_underdog():
     # Tres revisiones diarias para respetar la cuota gratuita de RapidAPI.
     # Horas UTC 03, 11 y 19 = 22:00, 06:00 y 14:00 en Ecuador.
     manual = os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
@@ -855,7 +855,7 @@ def main():
     print("⚠️ Cada proveedor solo alerta con datos completos y propios")
 
     revisar_cito()
-    revisar_cito_live_underdog()
+    revisar_rapidapi_live_underdog()
 
     if os.getenv("DISABLE_LIVE_TENNIS", "true").lower() not in ("1", "true", "yes", "on"):
         if LIVE_API_KEY:
