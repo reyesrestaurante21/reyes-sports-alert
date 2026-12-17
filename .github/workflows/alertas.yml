@@ -6,6 +6,8 @@ concurrency:
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "0 * * * *" # Una revisión cada hora (UTC; equivale a cada hora en Ecuador).
 
 jobs:
   ejecutar-bot:
@@ -23,7 +25,9 @@ jobs:
       - name: Restore shared tennis player cache
         uses: actions/cache/restore@v4
         with:
-          path: .cache/tennis_player_profiles.json
+          path: |
+            .cache/tennis_player_profiles.json
+            .cache/live_alerts.json
           key: tennis-player-cache-${{ github.run_id }}
           restore-keys: |
             tennis-player-cache-
@@ -39,7 +43,9 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          DISABLE_LIVE_TENNIS: "true"
+          DISABLE_LIVE_TENNIS: "false"
+          LIVE_TENNIS_API_KEY: ${{ secrets.LIVE_TENNIS_API_KEY }}
+          CITOAPI_KEY: ${{ secrets.CITOAPI_KEY }}
           TENNIS_RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           TENNIS_PROFILE_RUN_LIMIT: 2
 
