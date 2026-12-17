@@ -6,6 +6,11 @@ concurrency:
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "bot.py"
+      - ".github/workflows/alertas.yml"
   schedule:
     - cron: "0 * * * *" # Una revisión cada hora (UTC; equivale a cada hora en Ecuador).
 
@@ -53,5 +58,7 @@ jobs:
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: .cache/tennis_player_profiles.json
+          path: |
+            .cache/tennis_player_profiles.json
+            .cache/live_alerts.json
           key: tennis-player-cache-${{ github.run_id }}
