@@ -659,151 +659,174 @@ def revisar_cito():
             print(f"Cito: partido omitido ({type(exc).__name__}: {exc})")
 
 
-# MOVIODDS: cuotas live gratuitas + marcador del mismo proveedor.
-# No se mezclan cuotas con marcadores de Cito/Live Tennis.
-MOVIODDS_KEY = os.getenv("MOVIODDS_API_KEY")
-MOVIODDS_URL = "https://moviodds.com/odds"
+# CITO LIVE ODDS: cuotas in-play del proveedor ya conectado.
+# El marcador y las cuotas se cruzan únicamente dentro de Cito mediante match_id.
+# Si la cuenta no tiene acceso al endpoint de cuotas, se omite esta señal sin afectar Break Point.
 
-def moviodds_get_live_tennis():
-    if not MOVIODDS_KEY:
-        print("MoviOdds omitida: falta MOVIODDS_API_KEY.")
-        return []
-    try:
-        response = requests.get(
-            MOVIODDS_URL,
-            params={"sport": "tennis", "in_play": 1},
-            headers={"X-API-Key": MOVIODDS_KEY, "Accept-Encoding": "gzip"},
-            timeout=30,
-        )
-        if response.status_code == 401:
-            print("MoviOdds: API key ausente o inválida.")
-            return []
-        if response.status_code == 429:
-            print("MoviOdds: límite de solicitudes alcanzado.")
-            return []
-        response.raise_for_status()
-        payload = response.json()
-        rows = payload.get("matches") if isinstance(payload, dict) else None
-        return rows if isinstance(rows, list) else []
-    except Exception as exc:
-        print(f"MoviOdds no disponible: {type(exc).__name__}: {exc}")
-        return []
+def cito_name_key(value):
+    return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
 
-def moviodds_fresh(match):
-    stamp = match.get("polled_at")
-    if not isinstance(stamp, str):
-        return False
-    try:
-        observed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-        if observed.tzinfo is None:
-            observed = observed.replace(tzinfo=timezone.utc)
-        age = (datetime.now(timezone.utc) - observed).total_seconds()
-        return -30 <= age <= 120
-    except (TypeError, ValueError):
-        return False
+def cito_live_odds_quotes(item):
+    """Devuelve pares de cuotas H2H de un mismo bookmaker y solo si están in-play."""
+    candidates = []
+    by_bookmaker = item.get("quotes_by_bookmaker")
+    if isinstance(by_bookmaker, dict):
+        for bookmaker, markets in by_bookmaker.items():
+            if not isinstance(markets, dict):
+                continue
+            h2h = markets.get("h2h")
+            if not isinstance(h2h, dict) or h2h.get("in_play") is not True:
+                continue
+            a, b = h2h.get("player1_odds"), h2h.get("player2_odds")
+            if (isinstance(a, (int, float)) and not isinstance(a, bool)
+                    and isinstance(b, (int, float)) and not isinstance(b, bool)
+                    and a > 1.0 and b > 1.0):
+                candidates.append((str(bookmaker), float(a), float(b)))
+    if candidates:
+        return candidates
 
-def moviodds_current_set(score_text):
-    # Ejemplo documentado: "6-4,2-3"; el último par es el set en curso.
-    if not isinstance(score_text, str) or not score_text.strip():
-        return None
-    pairs = re.findall(r"(\d+)\s*[-:]\s*(\d+)", score_text)
-    if not pairs:
-        return None
-    try:
-        a, b = map(int, pairs[-1])
-    except (TypeError, ValueError):
-        return None
-    if not (0 <= a <= 7 and 0 <= b <= 7):
-        return None
-    return len(pairs), a, b
+    # Algunas respuestas compactas exponen un único mercado H2H en la raíz.
+    h2h = item.get("h2h")
+    bookmaker = item.get("bookmaker")
+    if isinstance(h2h, dict) and h2h.get("in_play") is True and bookmaker:
+        a, b = h2h.get("player1_odds"), h2h.get("player2_odds")
+        if (isinstance(a, (int, float)) and not isinstance(a, bool)
+                and isinstance(b, (int, float)) and not isinstance(b, bool)
+                and a > 1.0 and b > 1.0):
+            return [(str(bookmaker), float(a), float(b))]
+    return []
 
-def moviodds_match_winner_quotes(match):
-    quotes = match.get("quotes")
-    if not isinstance(quotes, list):
-        return []
-    result = []
-    for quote in quotes:
-        if not isinstance(quote, dict):
-            continue
-        if str(quote.get("group_id")) != "67":
-            continue
-        if str(quote.get("phase") or "").lower() != "inplay":
-            continue
-        if quote.get("suspended") is True:
-            continue
-        label = str(quote.get("label") or "").strip()
-        odds = quote.get("odds_dec")
-        if not label or isinstance(odds, bool) or not isinstance(odds, (int, float)) or odds <= 1.0:
-            continue
-        result.append((label, float(odds)))
-    return result
+def revisar_cito_live_underdog():
+    if not CITO_KEY:
+        print("Cito Live Odds: falta CITOAPI_KEY; señal omitida.")
+        return
 
-def revisar_movi_odds():
-    matches = moviodds_get_live_tennis()
-    print(f"MoviOdds: {len(matches)} partidos de tenis en vivo revisados.")
-    for match in matches:
+    # Marcador y cuotas se obtienen del mismo proveedor y se vinculan por ID.
+    score_payload = cito_get("matches/live")
+    odds_payload = cito_get("odds/live", {"odds_format": "decimal"})
+    if not isinstance(score_payload, dict) or not isinstance(odds_payload, dict):
+        print("Cito Live Odds: no se pudo obtener marcador/cuotas; señal omitida.")
+        return
+
+    score_rows = score_payload.get("items")
+    odds_rows = odds_payload.get("items")
+    if not isinstance(score_rows, list) or not isinstance(odds_rows, list):
+        print("Cito Live Odds: formato de respuesta no reconocido; señal omitida.")
+        return
+
+    live_by_id = {
+        str(row.get("id")): row for row in score_rows
+        if isinstance(row, dict) and row.get("id") is not None
+        and str(row.get("status") or "").lower() in ("live", "in_progress", "in progress")
+    }
+    print(f"Cito Live Odds: {len(odds_rows)} cotizaciones revisadas; {len(live_by_id)} marcadores live.")
+
+    for odd_match in odds_rows:
         try:
-            if not isinstance(match, dict) or match.get("in_play") is not True:
+            if not isinstance(odd_match, dict) or odd_match.get("live") is not True:
                 continue
-            if not moviodds_fresh(match):
+            match_id = odd_match.get("match_id")
+            if match_id is None:
                 continue
-            home = str(match.get("home") or "").strip()
-            away = str(match.get("away") or "").strip()
-            if not home or not away:
-                continue
-            parsed = moviodds_current_set(match.get("score"))
-            if not parsed:
-                continue
-            set_number, home_games, away_games = parsed
-            quotes = moviodds_match_winner_quotes(match)
-            by_name = {name.casefold(): odds for name, odds in quotes}
-            home_odds = by_name.get(home.casefold())
-            away_odds = by_name.get(away.casefold())
-            if home_odds is None or away_odds is None or home_odds == away_odds:
+            match = live_by_id.get(str(match_id))
+            if not isinstance(match, dict):
                 continue
 
-            # Mayor cuota decimal = menos favorito según mercado live.
-            if home_odds > away_odds:
-                underdog, underdog_odds = home, home_odds
-                lead = home_games - away_games
+            p1, p2 = match.get("player1"), match.get("player2")
+            if not isinstance(p1, dict) or not isinstance(p2, dict):
+                continue
+            score_name1, score_name2 = p1.get("name"), p2.get("name")
+            home = odd_match.get("home")
+            away = odd_match.get("away")
+            if not isinstance(home, dict) or not isinstance(away, dict):
+                continue
+            odds_name1, odds_name2 = home.get("name"), away.get("name")
+            if not all((score_name1, score_name2, odds_name1, odds_name2)):
+                continue
+
+            # No se adivina el orden de jugadores: debe coincidir exactamente.
+            key1, key2 = cito_name_key(score_name1), cito_name_key(score_name2)
+            home_key, away_key = cito_name_key(odds_name1), cito_name_key(odds_name2)
+            if key1 == home_key and key2 == away_key:
+                odds_p1_side = 1
+            elif key1 == away_key and key2 == home_key:
+                odds_p1_side = 2
             else:
-                underdog, underdog_odds = away, away_odds
-                lead = away_games - home_games
-
-            if underdog_odds <= 1.50 or lead < 2:
-                continue
-            fixture = str(match.get("id") or "")
-            if not fixture:
-                continue
-            key = ("movi_underdog_advantage", fixture, set_number, underdog.casefold())
-            if key in ALERTAS_ENVIADAS:
                 continue
 
-            msg = "\n".join([
-                "🚨 REYES SPORALERT — ALERTA EN VIVO",
-                "",
-                "🎾 UNDERDOG EN VENTAJA",
-                "",
-                "🟢 No favorito identificado por cuota live",
-                "🟢 Cuota en vivo superior a 1.50",
-                f"🟢 Ventaja de {lead} juegos en el set actual",
-                "",
-                f"👤 No favorito: {underdog}",
-                f"💹 Cuota live: {underdog_odds:.2f}",
-                f"🏆 {match.get('league')}" if match.get("league") else "",
-                f"⚔️ {home} vs {away}",
-                f"📊 Set {set_number}: {home_games}-{away_games}",
-                f"🕒 Última confirmación de cuota: {match.get('polled_at')}",
-                "",
-                "📡 Fuente: MoviOdds / bet365 (marcador y cuotas del mismo proveedor).",
-                "⚠️ Señal estadística; no garantiza el resultado."
-            ])
-            msg = "\n".join(line for line in msg.split("\n") if line)
-            if enviar_a_todos(msg) > 0:
-                ALERTAS_ENVIADAS.add(key)
-                print(f"MOVIODDS UNDERDOG VALIDADO: {fixture} | {underdog} | {home_games}-{away_games}")
+            sets = match.get("sets")
+            if not isinstance(sets, list) or not sets or not isinstance(sets[-1], dict):
+                continue
+            current = sets[-1]
+            g1, g2 = current.get("player1_games"), current.get("player2_games")
+            if (not isinstance(g1, int) or isinstance(g1, bool)
+                    or not isinstance(g2, int) or isinstance(g2, bool)
+                    or g1 < 0 or g2 < 0):
+                continue
+
+            quotes = cito_live_odds_quotes(odd_match)
+            if not quotes:
+                continue
+
+            # Se procesa cada casa por separado; nunca se combinan precios.
+            for bookmaker, home_odds, away_odds in quotes:
+                if home_odds == away_odds:
+                    continue
+                if odds_p1_side == 1:
+                    p1_odds, p2_odds = home_odds, away_odds
+                else:
+                    p1_odds, p2_odds = away_odds, home_odds
+
+                if p1_odds > p2_odds:
+                    underdog, underdog_odds, lead = p1, p1_odds, g1 - g2
+                else:
+                    underdog, underdog_odds, lead = p2, p2_odds, g2 - g1
+
+                if underdog_odds <= 1.50 or lead < 2:
+                    continue
+
+                set_number = current.get("set_number")
+                if not isinstance(set_number, int) or set_number < 1:
+                    set_number = len(sets)
+                stable_id = str(match_id)
+                dedupe_key = (
+                    "cito_live_underdog", stable_id, set_number,
+                    str(underdog.get("id") or underdog.get("name")),
+                    bookmaker.casefold()
+                )
+                if dedupe_key in ALERTAS_ENVIADAS:
+                    continue
+
+                tournament = match.get("tournament_name") or odd_match.get("tournament")
+                msg_parts = [
+                    "🚨 REYES SPORALERT — ALERTA EN VIVO",
+                    "",
+                    "🎾 NO FAVORITO CON VENTAJA",
+                    "",
+                    "🟢 No favorito identificado por cuota live",
+                    "🟢 Cuota en vivo superior a 1.50",
+                    f"🟢 Ventaja de {lead} juegos en el set actual",
+                    "",
+                    f"👤 No favorito: {underdog.get('name')}",
+                    f"💹 Cuota live: {underdog_odds:.2f}",
+                    f"🏦 Casa: {bookmaker}",
+                    f"🏆 {tournament}" if tournament else "",
+                    f"⚔️ {score_name1} vs {score_name2}",
+                    f"📊 Set {set_number}: {g1}-{g2}",
+                    "",
+                    "📡 Fuente: Cito API (cuotas y marcador vinculados por ID del partido).",
+                    "⚠️ Señal estadística; no garantiza el resultado."
+                ]
+                message = "\n".join(part for part in msg_parts if part)
+                if enviar_a_todos(message) > 0:
+                    ALERTAS_ENVIADAS.add(dedupe_key)
+                    print(
+                        f"CITO LIVE UNDERDOG VALIDADO: {stable_id} | "
+                        f"{underdog.get('name')} | {underdog_odds:.2f} | "
+                        f"{g1}-{g2} | {bookmaker}"
+                    )
         except Exception as exc:
-            print(f"MoviOdds: partido omitido ({type(exc).__name__}: {exc})")
+            print(f"Cito Live Odds: partido omitido ({type(exc).__name__}: {exc})")
 
 
 # INICIO
@@ -817,12 +840,12 @@ def main():
 
     print("🏆 REYES SPORALERT ACTIVADO")
     print("⏱️ Revisión horaria mediante GitHub Actions")
-    print("🎾 Proveedores independientes: Cito, Live Tennis y MoviOdds")
-    print("📊 Filtro ranking 100-500 | juegos empatados | break point")
+    print("🎾 Proveedores independientes: Cito y Live Tennis")
+    print("📊 Señales separadas: Break Point y no favorito con ventaja por cuota live")
     print("⚠️ Cada proveedor solo alerta con datos completos y propios")
 
     revisar_cito()
-    revisar_movi_odds()
+    revisar_cito_live_underdog()
 
     if os.getenv("DISABLE_LIVE_TENNIS", "true").lower() not in ("1", "true", "yes", "on"):
         if LIVE_API_KEY:
