@@ -1,6 +1,7 @@
 
 import os
 import time
+import json
 import requests
 from tennis_cache import get_cached_profile
 
@@ -18,6 +19,22 @@ CHAT_IDS = [
 
 PLAYER_CACHE = {}
 ALERTAS_ENVIADAS = set()
+ALERT_CACHE_PATH = ".cache/live_alerts.json"
+
+def cargar_alertas_enviadas():
+    try:
+        with open(ALERT_CACHE_PATH, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        if isinstance(data, list):
+            ALERTAS_ENVIADAS.update(tuple(x) if isinstance(x, list) else x for x in data)
+    except (OSError, ValueError, TypeError):
+        pass
+
+def guardar_alertas_enviadas():
+    os.makedirs(".cache", exist_ok=True)
+    with open(ALERT_CACHE_PATH, "w", encoding="utf-8") as handle:
+        json.dump([list(x) if isinstance(x, tuple) else x for x in ALERTAS_ENVIADAS], handle, ensure_ascii=False)
+
 
 # CONFIGURACION
 DIFERENCIA_MINIMA = 100
@@ -642,6 +659,7 @@ def revisar_cito():
 # INICIO
 
 def main():
+    cargar_alertas_enviadas()
     if not TOKEN:
         raise RuntimeError("Falta TELEGRAM_TOKEN")
     if not CHAT_IDS:
@@ -664,6 +682,7 @@ def main():
     else:
         print("Live Tennis desactivada por configuración; Cito sigue activo.")
 
+    guardar_alertas_enviadas()
     print("✅ Revisión terminada.")
 
 
