@@ -1,7 +1,7 @@
 name: Reyes Sports Intelligence
 
 concurrency:
-  group: reyes-tennis-free-api-budget
+  group: reyes-sporalert-live-alerts
   cancel-in-progress: false
 
 on:
