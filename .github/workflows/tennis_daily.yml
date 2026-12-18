@@ -1,7 +1,7 @@
 name: Reyes Daily Tennis Report
 
 concurrency:
-  group: reyes-tennis-free-api-budget
+  group: reyes-daily-tennis-report
   cancel-in-progress: false
 
 on:
