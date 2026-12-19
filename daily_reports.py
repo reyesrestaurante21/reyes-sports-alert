@@ -498,10 +498,8 @@ def tennis_report_fallback():
     send_telegram("\n".join(lines))
 
 def tennis_report():
-    # Modo estricto: cada proveedor conserva su propio calendario y sus datos.
-    # No se ejecuta el flujo heredado que cruzaba calendarios entre APIs.
-    return tennis_report_fallback()
-
+    # Live Tennis es la base del Daily Tennis; las demás APIs corroboran
+    # partidos coincidentes y aportan métricas con su proveedor identificado.
     if not TENNIS_KEY:
         raise RuntimeError("Falta LIVE_TENNIS_API_KEY.")
 
