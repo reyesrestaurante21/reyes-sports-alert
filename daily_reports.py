@@ -122,7 +122,8 @@ def tennis_report_fallback():
         f"📅 {today.isoformat()} | 🇪🇨 Hora de Ecuador",
         f"Calendarios: RapidAPI {rapid_status} | Cito {cito_status} | SportStatsAPI {sport_status}",
         "📌 Informe diario de partidos, forma reciente, rankings y mercado. Cada dato conserva su fuente; no se mezclan estadísticas entre APIs.",
-        "🔒 Live Tennis: pausada por cuota. Este informe utiliza fuentes independientes disponibles.",
+        "🧭 Calendario principal: SportStatsAPI. Cito y RapidAPI consultan sus propios calendarios de forma independiente.",
+        "🔒 Live Tennis: pausada por cuota; no condiciona ni bloquea las demás fuentes.",
         "",
     ]
 
@@ -174,7 +175,7 @@ def tennis_report_fallback():
         f"{excluded_count} excluidos por estar iniciados, finalizados o sin hora verificable."
     )
 
-    source_order = {"RapidAPI": 0, "Cito": 1, "SportStatsAPI": 2}
+    source_order = {"SportStatsAPI": 0, "Cito": 1, "RapidAPI": 2}
 
     def has_verified_market_odds(candidate):
         try:
