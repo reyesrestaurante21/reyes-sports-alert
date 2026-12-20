@@ -1192,7 +1192,9 @@ def main():
         raise RuntimeError("Configura TELEGRAM_TOKEN y TELEGRAM_CHAT_ID en GitHub Secrets.")
     mode = os.getenv("REPORT_MODE", "").lower()
     if mode == "tennis":
-        tennis_report()
+        # Calendarios independientes: SportStatsAPI como referencia principal,
+        # Cito y RapidAPI como fuentes paralelas. Live Tennis queda pausada.
+        tennis_report_fallback()
     elif mode == "nba":
         nba_report()
     else:
