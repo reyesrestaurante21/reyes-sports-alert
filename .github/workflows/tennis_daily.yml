@@ -6,11 +6,6 @@ concurrency:
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "daily_reports.py"
-      - ".github/workflows/tennis_daily.yml"
   schedule:
     # Ecuador (UTC-5): 06:00, 12:00 y 18:00.
     - cron: "0 11,17,23 * * *"
@@ -52,7 +47,7 @@ jobs:
           REPORT_MODE: tennis
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          DISABLE_LIVE_TENNIS: "false"
+          DISABLE_LIVE_TENNIS: "true"
           LIVE_TENNIS_API_KEY: ${{ secrets.LIVE_TENNIS_API_KEY }}
           TENNIS_RAPIDAPI_KEY: ${{ secrets.RAPIDAPI_KEY }}
           CITOAPI_KEY: ${{ secrets.CITOAPI_KEY }}
