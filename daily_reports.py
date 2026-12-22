@@ -214,6 +214,36 @@ def tennis_report_fallback():
         overround = raw1 + raw2
         fair1, fair2 = raw1 / overround, raw2 / overround
         market_rows.append((candidate, odd1, odd2, raw1, raw2, fair1, fair2, overround))
+    # TENNIS SELECT: filtro estricto de cuotas 1.50–1.80 y semáforo conservador.
+    # La cuota solo habilita revisión; no se convierte en probabilidad propia.
+    select_rows = []
+    for candidate, odd1, odd2, raw1, raw2, fair1, fair2, overround in market_rows:
+        for side, player, opponent, odd, market_prob in (
+            ("p1", candidate["p1"], candidate["p2"], odd1, fair1),
+            ("p2", candidate["p2"], candidate["p1"], odd2, fair2),
+        ):
+            if 1.50 <= odd <= 1.80:
+                select_rows.append({
+                    "candidate": candidate, "side": side, "player": player,
+                    "opponent": opponent, "odd": odd, "market_prob": market_prob,
+                })
+
+    lines.extend(["", "╔══════════════════════════════════╗",
+                  "   🎯 REYES — TENNIS SELECT 1.50–1.80",
+                  "╚══════════════════════════════════╝"])
+    lines.append("Filtro: solo cuotas verificadas entre 1.50 y 1.80. Semáforo provisional hasta validar ranking, forma, superficie y estado físico.")
+    if not select_rows:
+        lines.append("⚪ Hoy no hay cuotas verificadas dentro del rango 1.50–1.80. No se generan picks fuera del rango.")
+    else:
+        for pick in select_rows:
+            item = pick["candidate"]
+            lines.extend(["", "🎾 " + pick["player"] + " vs " + pick["opponent"],
+                          "🕒 " + item["start"].strftime("%H:%M") + " Ecuador",
+                          "💹 Cuota: " + format(pick["odd"], ".2f") + " | " + (item.get("bookmaker") or "Casa no indicada"),
+                          "📊 Probabilidad implícita normalizada del mercado: " + format(pick["market_prob"] * 100, ".1f") + "% (no es estimación propia).",
+                          "🔴 SEMÁFORO ROJO — pendiente de validación estadística independiente.",
+                          "Motivo: la cuota por sí sola no demuestra buen ranking, forma reciente ni condición física. No se etiqueta verde/amarillo sin evidencia verificable."])
+
     lines.extend(["", "╔══════════════════════════════╗",
                   "   💹 CUOTAS Y PROBABILIDADES DE MERCADO",
                   "╚══════════════════════════════╝"])
