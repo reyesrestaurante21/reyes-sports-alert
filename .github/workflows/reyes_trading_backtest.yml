@@ -6,7 +6,7 @@ on:
       csv_path:
         description: "Ruta del CSV EUR/USD M1 dentro del repositorio"
         required: true
-        default: "data/EURUSD_1M.csv"
+        default: "data/EURUSD_1M_2026-11-26_2026-12-26.csv"
 
 permissions:
   contents: read
