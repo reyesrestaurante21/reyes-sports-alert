@@ -1,0 +1,37 @@
+name: Reyes Trading CSV Backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      csv_path:
+        description: "Ruta del CSV EUR/USD M1 dentro del repositorio"
+        required: true
+        default: "data/EURUSD_1M.csv"
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run historical backtest
+        run: |
+          python trading/backtest_ema200_ema20_rsi.py --csv "${{ inputs.csv_path }}" --out backtest-results
+
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: reyes-trading-backtest
+          path: backtest-results/
+          if-no-files-found: error
