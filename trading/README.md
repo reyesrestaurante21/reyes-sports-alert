@@ -4,11 +4,11 @@ Este módulo es independiente de los informes y alertas deportivas. No consulta 
 
 ## Preparar el CSV
 1. En la raíz del repositorio crea la carpeta `data`.
-2. Sube el histórico EUR/USD de 1 minuto como `data/EURUSD_1M.csv`.
+2. Sube el histórico EUR/USD de 1 minuto como `data/EURUSD_1M_2026-11-26_2026-12-26.csv`.
 3. Debe contener las columnas `time,open,high,low,close`. La fecha debe ser ISO 8601; se aceptan timestamps con zona horaria o UTC sin zona.
 
 ## Ejecutar
-En GitHub: Actions → Reyes Trading CSV Backtest → Run workflow. Mantén `data/EURUSD_1M.csv` como ruta si usaste el nombre indicado.
+En GitHub: Actions → Reyes Trading CSV Backtest → Run workflow. Mantén `data/EURUSD_1M_2026-11-26_2026-12-26.csv` como ruta si usaste el nombre indicado.
 
 Al terminar, abre el workflow y descarga el artefacto `reyes-trading-backtest`. Incluye `summary.md` y `trades.csv`.
 
