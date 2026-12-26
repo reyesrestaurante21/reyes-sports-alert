@@ -214,35 +214,41 @@ def tennis_report_fallback():
         overround = raw1 + raw2
         fair1, fair2 = raw1 / overround, raw2 / overround
         market_rows.append((candidate, odd1, odd2, raw1, raw2, fair1, fair2, overround))
-    # TENNIS SELECT: filtro estricto de cuotas 1.50–1.80 y semáforo conservador.
-    # La cuota solo habilita revisión; no se convierte en probabilidad propia.
+    # REYES SPORT: listar cada lado con cuota decimal verificable <= 1.10.
+    # No exige que ambos lados tengan precio: un lado válido basta para incluirlo.
     select_rows = []
-    for candidate, odd1, odd2, raw1, raw2, fair1, fair2, overround in market_rows:
-        for side, player, opponent, odd, market_prob in (
-            ("p1", candidate["p1"], candidate["p2"], odd1, fair1),
-            ("p2", candidate["p2"], candidate["p1"], odd2, fair2),
+    for candidate in candidates:
+        if candidate["source"] != "RapidAPI":
+            continue
+        for side, player, opponent, raw_odd in (
+            ("p1", candidate["p1"], candidate["p2"], candidate.get("odds_p1")),
+            ("p2", candidate["p2"], candidate["p1"], candidate.get("odds_p2")),
         ):
-            if 1.50 <= odd <= 1.80:
+            try:
+                odd = float(raw_odd)
+            except (TypeError, ValueError):
+                continue
+            if 1.01 <= odd <= 1.10:
                 select_rows.append({
                     "candidate": candidate, "side": side, "player": player,
-                    "opponent": opponent, "odd": odd, "market_prob": market_prob,
+                    "opponent": opponent, "odd": odd,
                 })
 
     lines.extend(["", "╔══════════════════════════════════╗",
-                  "   🎯 REYES — TENNIS SELECT 1.50–1.80",
+                  "   🎯 REYES SPORT — TENIS ≤ 1.10",
                   "╚══════════════════════════════════╝"])
-    lines.append("Filtro: solo cuotas verificadas entre 1.50 y 1.80. Semáforo provisional hasta validar ranking, forma, superficie y estado físico.")
+    lines.append("Filtro: todos los lados con cuota prepartido verificable entre 1.01 y 1.10, desde RapidAPI. Se muestran precios, no pronósticos ni garantías.")
     if not select_rows:
-        lines.append("⚪ Hoy no hay cuotas verificadas dentro del rango 1.50–1.80. No se generan picks fuera del rango.")
+        lines.append("⚪ No se encontraron cuotas verificables de 1.10 o inferiores en los partidos consultados.")
     else:
         for pick in select_rows:
             item = pick["candidate"]
+            start_label = item["start"].strftime("%H:%M") + " Ecuador" if item.get("start") else "hora no confirmada"
             lines.extend(["", "🎾 " + pick["player"] + " vs " + pick["opponent"],
-                          "🕒 " + item["start"].strftime("%H:%M") + " Ecuador",
+                          "🏆 " + (item.get("tournament") or "Torneo no indicado"),
+                          "🕒 " + start_label,
                           "💹 Cuota: " + format(pick["odd"], ".2f") + " | " + (item.get("bookmaker") or "Casa no indicada"),
-                          "📊 Probabilidad implícita normalizada del mercado: " + format(pick["market_prob"] * 100, ".1f") + "% (no es estimación propia).",
-                          "🔴 SEMÁFORO ROJO — pendiente de validación estadística independiente.",
-                          "Motivo: la cuota por sí sola no demuestra buen ranking, forma reciente ni condición física. No se etiqueta verde/amarillo sin evidencia verificable."])
+                          "📡 Fuente: RapidAPI / Matchstat"])
 
     lines.extend(["", "╔══════════════════════════════╗",
                   "   💹 CUOTAS Y PROBABILIDADES DE MERCADO",
@@ -1144,76 +1150,91 @@ def tennis_report():
     send_telegram("\n".join(lines))
 
 def nba_report():
-    if not STATYX_KEY or not HOOPS_KEY:
-        raise RuntimeError("Faltan STATYX_API_KEY o HOOPSAPI_KEY.")
-    headers_statyx = {"x-api-key": STATYX_KEY}
+    if not HOOPS_KEY:
+        raise RuntimeError("Falta HOOPSAPI_KEY.")
     headers_hoops = {"Authorization": f"Bearer {HOOPS_KEY}"}
 
-    schedule_payload = get_json(f"{STATYX_BASE}/v1/nba/schedule", headers_statyx)
-    injuries_payload = get_json(f"{STATYX_BASE}/v1/nba/injuries", headers_statyx)
-    odds_payload = get_json(f"{HOOPS_BASE}/games", headers_hoops, {"competition": "NBA"})
-
+    # Sin parámetro competition: HoopsAPI devuelve todas las competiciones
+    # disponibles en la cuenta (NBA, NCAA, EuroLeague y otras cubiertas).
+    odds_payload = get_json(f"{HOOPS_BASE}/games", headers_hoops)
     games = rows(odds_payload)
-    schedule = rows(schedule_payload)
-    injuries = rows(injuries_payload)
-    today = datetime.now(ECUADOR).date()
+    now_ec = datetime.now(ECUADOR)
+    today = now_ec.date()
+    qualifying = []
 
-    todays_games = []
+    def add_qualifying_price(game, start, bookmaker, market, outcome, raw_price, line=None):
+        try:
+            price = float(raw_price)
+        except (TypeError, ValueError):
+            return
+        if 1.01 <= price <= 1.10:
+            qualifying.append({
+                "start": start, "game": game, "bookmaker": bookmaker,
+                "market": market, "outcome": outcome, "price": price, "line": line,
+            })
+
     for game in games:
         if not isinstance(game, dict):
             continue
         start = parse_time(game.get("start_time"))
-        if start and start.date() == today:
-            todays_games.append((start, game))
-    todays_games.sort(key=lambda pair: pair[0])
-
-    lines = [
-        "🏀 REYES SPORALERT — INFORME NBA",
-        f"📅 {today.isoformat()} | Hora de Ecuador",
-        f"Partidos con cuotas encontradas: {len(todays_games)}",
-        ""
-    ]
-
-    if not todays_games:
-        lines.append("HoopsAPI no devolvió partidos NBA con cuotas para hoy.")
-    for start, game in todays_games:
-        lines.append(f"🕒 {start.strftime('%H:%M')} — {game.get('away', 'Visitante')} vs {game.get('home', 'Local')}")
-        providers = game.get("periods", {}).get("ft", {})
+        if not start or start <= now_ec:
+            continue
+        periods = game.get("periods") or {}
+        providers = periods.get("ft", {}) if isinstance(periods, dict) else {}
         if not isinstance(providers, dict) or not providers:
             providers = game.get("providers", {})
-        market_lines = []
-        for provider, markets in providers.items():
+        if not isinstance(providers, dict):
+            continue
+        for bookmaker, markets in providers.items():
             if not isinstance(markets, dict):
                 continue
             ml = markets.get("moneyline")
-            spread = markets.get("spread") or markets.get("handicap")
-            total = markets.get("total") or markets.get("over_under")
             if isinstance(ml, dict):
-                market_lines.append(f"{provider}: ML {ml.get('home', '?')}/{ml.get('away', '?')}")
+                add_qualifying_price(game, start, bookmaker, "Ganador", game.get("home", "Local"), ml.get("home"))
+                add_qualifying_price(game, start, bookmaker, "Ganador", game.get("away", "Visitante"), ml.get("away"))
+            spread = markets.get("spread") or markets.get("handicap")
             if isinstance(spread, dict):
-                market_lines.append(f"{provider}: spread {spread.get('line', '?')} (L {spread.get('home', '?')} / V {spread.get('away', '?')})")
+                spread_line = spread.get("line")
+                add_qualifying_price(game, start, bookmaker, "Hándicap", game.get("home", "Local"), spread.get("home"), spread_line)
+                add_qualifying_price(game, start, bookmaker, "Hándicap", game.get("away", "Visitante"), spread.get("away"), spread_line)
+            total = markets.get("total") or markets.get("over_under")
             if isinstance(total, dict):
-                market_lines.append(f"{provider}: total {total.get('line', '?')} (O {total.get('over', '?')} / U {total.get('under', '?')})")
-        lines.extend(market_lines[:8] if market_lines else ["Cuotas disponibles sin mercados FT reconocibles en la respuesta."])
-        lines.append("")
+                total_line = total.get("line")
+                add_qualifying_price(game, start, bookmaker, "Total", "Más", total.get("over"), total_line)
+                add_qualifying_price(game, start, bookmaker, "Total", "Menos", total.get("under"), total_line)
 
-    # Lesiones solo como contexto; no se convierten en probabilidades.
-    injury_names = []
-    for injury in injuries:
-        if not isinstance(injury, dict):
-            continue
-        status = str(injury.get("status", "")).lower()
-        if status in ("out", "doubtful", "questionable", "day-to-day", "suspension"):
-            player = injury.get("player_name") or injury.get("name") or "Jugador"
-            team = injury.get("team_abbr") or injury.get("team") or ""
-            injury_names.append(f"{player} ({team}: {status})")
-    lines.append("🩺 LESIONES / ESTADO")
-    lines.extend(injury_names[:20] if injury_names else ["La API no devolvió lesiones relevantes en los campos reconocidos."])
+    qualifying.sort(key=lambda row: (row["start"], row["game"].get("competition", ""), row["game"].get("home", "")))
+    lines = [
+        "🏀 REYES SPORT — BALONCESTO ≤ 1.10",
+        f"📅 {today.isoformat()} | Hora de Ecuador",
+        f"Cuotas/mercados encontrados: {len(qualifying)} | Partidos revisados: {len(games)}",
+        "Competiciones: todas las que HoopsAPI devuelve para tu clave; no solo NBA.",
+        ""
+    ]
+    if not qualifying:
+        lines.append("No se encontraron cuotas prepartido verificables de 1.10 o inferiores en los partidos disponibles.")
+    seen_games = set()
+    for item in qualifying:
+        game = item["game"]
+        game_key = (game.get("game_id"), game.get("home"), game.get("away"), item["start"].isoformat())
+        if game_key not in seen_games:
+            seen_games.add(game_key)
+            lines.extend([
+                "━━━━━━━━━━━━━━━━",
+                f"🏀 {game.get('away', 'Visitante')} vs {game.get('home', 'Local')}",
+                f"🏆 {game.get('competition') or 'Competición no indicada'}",
+                f"🕒 {item['start'].strftime('%Y-%m-%d %H:%M')} | Ecuador",
+            ])
+        line_text = f" | línea {item['line']}" if item["line"] is not None else ""
+        lines.append(
+            f"💹 {item['market']} — {item['outcome']}: {item['price']:.2f}"
+            f"{line_text} | Casa: {item['bookmaker']}"
+        )
+
     lines.extend([
         "",
-        "📊 Mercados consultados: ganador, handicap y totales cuando el proveedor los ofrece.",
-        "⚠️ Las cuotas permiten comparar precios, pero el plan gratuito no ofrece estadísticas avanzadas/modelos para demostrar una ventaja real. Este informe no presenta picks como si fueran edge validado.",
-        "No se inventan selecciones ni probabilidades."
+        "📡 Fuente: HoopsAPI. Actualización de cuotas según el proveedor.",
+        "Se listan solo precios decimales verificables entre 1.01 y 1.10. No se presentan como apuestas seguras."
     ])
     send_telegram("\n".join(lines))
 
