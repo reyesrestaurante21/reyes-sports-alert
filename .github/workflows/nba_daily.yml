@@ -1,9 +1,10 @@
-name: Reyes Daily NBA Report
+name: Reyes Daily Basketball Odds ≤ 1.10
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 23 * * *"
+    # Ecuador (UTC-5): 06:00, 12:00 y 18:00.
+    - cron: "0 11,17,23 * * *"
 
 jobs:
   nba-report:
@@ -22,7 +23,10 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Send daily NBA report
+      - name: Validate Python syntax
+        run: python -m py_compile daily_reports.py
+
+      - name: Send daily basketball odds report
         run: python daily_reports.py
         env:
           REPORT_MODE: nba
